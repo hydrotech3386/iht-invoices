@@ -320,6 +320,17 @@
   .rate-5{background:#3d2600;color:#f39c12;border:1px solid #e67e22}
   .rate-3{background:#3d1a00;color:#e67e22;border:1px solid #d35400}
   .rate-1{background:#3d1000;color:#e74c3c;border:1px solid #e94560}
+  .comm-adj-box{margin:0;padding:10px 14px;background:#0a1f3d;border:1px solid #1a3a6a;border-top:none;border-radius:0 0 8px 8px}
+  .comm-adj-row{display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+  .comm-adj-row .lbl{flex:0 0 260px;color:#e0e0e0;font-size:13px}
+  .comm-adj-row .sign{width:12px;font-weight:700;text-align:center}
+  .comm-adj-row input{background:#071628;border:1px solid #1a3a6a;border-radius:5px;color:#e0e0e0;padding:5px 8px;font-size:13px}
+  .comm-adj-row input.amt{width:120px;text-align:right}
+  .comm-adj-row input.rmk{flex:1;min-width:160px}
+  .comm-adj-row .ro-amt{width:120px;text-align:right;color:#e0e0e0;font-size:13px}
+  .comm-adj-row .ro-rmk{flex:1;min-width:160px;color:#aaa;font-size:12px;font-style:italic}
+  .comm-adj-net{display:flex;justify-content:flex-end;gap:16px;padding-top:8px;border-top:1px solid #1a3a6a;font-weight:700;color:#5dfc8d}
+  @media (max-width:640px){ .comm-adj-row .lbl{flex-basis:100%} }
   .grand-comm-box{display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding:12px 16px;background:#0f3460;border-radius:8px;border:2px solid #5dfc8d}
 
   /* Date adjustment */
@@ -5246,6 +5257,113 @@ function saveCommSchemesModal() {
   if (document.getElementById('commissionBg').classList.contains('open')) renderCommission();
 }
 
+// ---- Manual commission adjustments (admin/management) ----
+// Stored per period + agent at appSettings/commAdjustments/{periodKey}/{personKey}
+// = { prevYear:{amount,remark}, advance:{amount,remark}, other:{amount,remark} }.
+// prevYear is added; advance and other are deducted (entered as positive numbers).
+const COMM_ADJ_ITEMS = [
+  { key: 'prevYear', label: 'Previous year commission',              sign: +1 },
+  { key: 'advance',  label: 'Deduction for advanced commission paid', sign: -1 },
+  { key: 'other',    label: 'Other deduction',                        sign: -1 },
+];
+function commAdjPeriodKey(month) {
+  return month === 'YTD' ? 'YTD-' + new Date().getFullYear() : month;
+}
+function commAdjPersonKey(person) {
+  return String(person).replace(/[.#$\[\]\/]/g, '_');
+}
+function getCommAdj(month, person) {
+  const all = appSettings.commAdjustments || {};
+  const p = all[commAdjPeriodKey(month)] || {};
+  return p[commAdjPersonKey(person)] || {};
+}
+function commAdjNet(adj) {
+  return COMM_ADJ_ITEMS.reduce((s, it) => s + it.sign * (Number((adj[it.key] || {}).amount) || 0), 0);
+}
+function commAdjHtml(month, person, idx, subtotal) {
+  const adj = getCommAdj(month, person);
+  const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const editable = canEditCost();
+  const rows = COMM_ADJ_ITEMS.map(it => {
+    const v = adj[it.key] || {};
+    const amt = Number(v.amount) || 0;
+    const signHtml = `<span class="sign" style="color:${it.sign > 0 ? '#5dfc8d' : '#e94560'}">${it.sign > 0 ? '+' : '−'}</span>`;
+    if (editable) {
+      return `<div class="comm-adj-row">
+        <span class="lbl">${it.label}</span>${signHtml}
+        <input class="amt" type="number" step="0.01" min="0" placeholder="0.00" value="${amt ? amt : ''}"
+          data-adj-idx="${idx}" data-adj-key="${it.key}" data-adj-field="amount"
+          oninput="commAdjRecalc(${idx})" onchange="saveCommAdj(this)">
+        <input class="rmk" type="text" placeholder="Remarks" value="${esc(v.remark)}"
+          data-adj-idx="${idx}" data-adj-key="${it.key}" data-adj-field="remark" onchange="saveCommAdj(this)">
+      </div>`;
+    }
+    return `<div class="comm-adj-row">
+      <span class="lbl">${it.label}</span>${signHtml}
+      <span class="ro-amt">${fmtRM(amt)}</span>
+      <span class="ro-rmk">${esc(v.remark)}</span>
+    </div>`;
+  }).join('');
+  const net = subtotal + commAdjNet(adj);
+  return `<div class="comm-adj-box" data-adj-person="${esc(person)}" data-adj-sub="${subtotal}" id="commAdjBox-${idx}">
+    ${rows}
+    <div class="comm-adj-net"><span>${esc(person)} — Final Total Commission</span><span id="commAdjNet-${idx}">${fmtRM(net)}</span></div>
+  </div>`;
+}
+function readCommAdjFromDom(idx) {
+  const adj = {};
+  document.querySelectorAll(`#commAdjBox-${idx} input[data-adj-key]`).forEach(el => {
+    const k = el.dataset.adjKey;
+    adj[k] = adj[k] || {};
+    adj[k][el.dataset.adjField] = el.dataset.adjField === 'amount' ? (parseFloat(el.value) || 0) : el.value.trim();
+  });
+  return adj;
+}
+function commAdjRecalc(idx) {
+  const box = document.getElementById(`commAdjBox-${idx}`);
+  if (!box) return;
+  const net = Number(box.dataset.adjSub) + commAdjNet(readCommAdjFromDom(idx));
+  document.getElementById(`commAdjNet-${idx}`).textContent = fmtRM(net);
+  // Grand total = sum of every visible agent's final total
+  let grand = 0;
+  document.querySelectorAll('.comm-adj-box').forEach(b => {
+    const i = b.id.replace('commAdjBox-', '');
+    const inputs = b.querySelector('input[data-adj-key]');
+    const adj = inputs ? readCommAdjFromDom(i) : getCommAdj(document.getElementById('commissionMonth').value, b.dataset.adjPerson);
+    grand += Number(b.dataset.adjSub) + commAdjNet(adj);
+  });
+  const g = document.getElementById('commGrandTotal');
+  if (g) g.textContent = fmtRM(grand);
+}
+async function saveCommAdj(el) {
+  if (!canEditCost()) return;
+  const idx = el.dataset.adjIdx;
+  const box = document.getElementById(`commAdjBox-${idx}`);
+  const month = document.getElementById('commissionMonth').value;
+  if (!box || !month) return;
+  const person = box.dataset.adjPerson;
+  const adj = readCommAdjFromDom(idx);
+  COMM_ADJ_ITEMS.forEach(it => {
+    const v = adj[it.key] || {};
+    if (!v.amount && !v.remark) delete adj[it.key];
+  });
+  adj.updatedBy = session.name || session.email || '';
+  adj.updatedAt = Date.now();
+  const pk = commAdjPeriodKey(month), uk = commAdjPersonKey(person);
+  appSettings.commAdjustments = appSettings.commAdjustments || {};
+  appSettings.commAdjustments[pk] = appSettings.commAdjustments[pk] || {};
+  appSettings.commAdjustments[pk][uk] = adj;
+  commAdjRecalc(idx);
+  setSyncStatus('syncing');
+  try {
+    await firebase.database().ref(`appSettings/commAdjustments/${pk}/${uk}`).set(adj);
+    setSyncStatus('synced');
+  } catch (e) {
+    setSyncStatus('error');
+    alert('Could not save the adjustment: ' + (e && e.message ? e.message : e));
+  }
+}
+
 function renderCommissionPage() {
   const month = document.getElementById('commissionMonth').value;
   const content = document.getElementById('commissionContent');
@@ -5295,7 +5413,7 @@ function renderCommissionPage() {
   let grandTotal = 0;
   let html = '';
 
-  people.forEach(person => {
+  people.forEach((person, personIdx) => {
     const data = byPerson[person];
     let tbodyRows = '';
 
@@ -5359,7 +5477,7 @@ function renderCommissionPage() {
       }
     });
 
-    grandTotal += data.total;
+    grandTotal += data.total + commAdjNet(getCommAdj(month, person));
     html += `<div class="comm-section">
       <div class="comm-section-hd">${person} — ${data.entries.length} invoice(s)</div>
       <table class="comm-detail-table">
@@ -5371,17 +5489,18 @@ function renderCommissionPage() {
         </tr></thead>
         <tbody>${tbodyRows}</tbody>
         <tfoot><tr class="comm-total-row">
-          <td colspan="9" style="text-align:right">${person} — Total Commission</td>
+          <td colspan="9" style="text-align:right">${person} — Subtotal Commission</td>
           <td class="r">${fmtRM(data.total)}</td>
         </tr></tfoot>
       </table>
+      ${commAdjHtml(month, person, personIdx, data.total)}
     </div>`;
   });
 
   const invCount = Object.keys(seen).length;
   html += `<div class="grand-comm-box">
     <span style="color:#5dfc8d;font-weight:700">${invCount} invoice(s)</span>
-    <span style="color:#5dfc8d;font-weight:700;font-size:16px">Total Commission: ${fmtRM(grandTotal)}</span>
+    <span style="color:#5dfc8d;font-weight:700;font-size:16px">Total Commission: <span id="commGrandTotal">${fmtRM(grandTotal)}</span></span>
   </div>`;
 
   content.innerHTML = html;

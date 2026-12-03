@@ -6954,7 +6954,10 @@ async function testUserTelegram(fuid, btn) {
     if (j.ok) alert(`Sent to ${u.name || u.email}. Ask them to check Telegram.`);
     else {
       const d = j.description || ('HTTP ' + r.status);
-      const hint = /chat not found/i.test(d) ? '\n\nThe Chat ID is wrong, or this user has never pressed START on the bot in Telegram.'
+      let botName = '';
+      try { const me = await (await fetch(`https://api.telegram.org/bot${token}/getMe`)).json(); if (me.ok) botName = '@' + me.result.username; } catch (e) {}
+      const hint = /chat not found/i.test(d)
+        ? `\n\nThis user must open ${botName || 'the bot'} in Telegram and press START (a different bot does not count). If they already did, the Chat ID is wrong — get it again from @userinfobot.`
         : /blocked/i.test(d) ? '\n\nThis user has blocked the bot. They need to unblock it in Telegram.'
         : /unauthorized/i.test(d) ? '\n\nThe bot token is invalid.' : '';
       alert(`Telegram refused the message to ${u.name || u.email}:\n${d}${hint}`);

@@ -1467,9 +1467,11 @@ function rebuildChatIds(users) {
   roleChatIds = {};
   Object.values(users).forEach(u => {
     if (u.salesman && u.telegramChatId) salesmanChatIds[u.salesman] = String(u.telegramChatId);
-    if (u.telegramChatId && u.role && u.role !== 'pending' && u.role !== 'suspended') {
-      if (!roleChatIds[u.role]) roleChatIds[u.role] = [];
-      roleChatIds[u.role].push(String(u.telegramChatId));
+    // Roles may be stored with different case (e.g. "Admin") until that user next logs in
+    const role = String(u.role || '').toLowerCase();
+    if (u.telegramChatId && role && role !== 'pending' && role !== 'suspended') {
+      if (!roleChatIds[role]) roleChatIds[role] = [];
+      roleChatIds[role].push(String(u.telegramChatId));
     }
   });
 }
@@ -6935,6 +6937,31 @@ async function openUserMgmt() {
   }
 }
 
+// Send a test message to one user and report Telegram's own answer, so a
+// wrong Chat ID or a bot the user never started shows up as a clear error.
+async function testUserTelegram(fuid, btn) {
+  const u = usersCache[fuid];
+  if (!u || !u.telegramChatId) return;
+  const token = appSettings.telegramBotToken;
+  if (!token) { alert('No Telegram bot token saved yet.'); return; }
+  btn.disabled = true; btn.textContent = '…';
+  try {
+    const r = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: String(u.telegramChatId), text: `✅ Test from Invoice Tracker for ${u.name || u.email}. Telegram notifications are working.` })
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.ok) alert(`Sent to ${u.name || u.email}. Ask them to check Telegram.`);
+    else {
+      const d = j.description || ('HTTP ' + r.status);
+      const hint = /chat not found/i.test(d) ? '\n\nThe Chat ID is wrong, or this user has never pressed START on the bot in Telegram.'
+        : /blocked/i.test(d) ? '\n\nThis user has blocked the bot. They need to unblock it in Telegram.'
+        : /unauthorized/i.test(d) ? '\n\nThe bot token is invalid.' : '';
+      alert(`Telegram refused the message to ${u.name || u.email}:\n${d}${hint}`);
+    }
+  } catch (e) { alert('Could not reach Telegram: ' + e.message); }
+  btn.disabled = false; btn.textContent = 'Test';
+}
 function renderUserMgmt() {
   const content = document.getElementById('userMgmtContent');
   const entries = Object.entries(usersCache).sort((a,b) => (a[1].createdAt||0)-(b[1].createdAt||0));
@@ -6974,8 +7001,12 @@ function renderUserMgmt() {
            </label>
          </div>`
       : (exempt ? `<div style="font-size:10px;color:#5dfc8d;margin-top:4px">✓ Any device</div>` : '');
+    const tgCell = u.telegramChatId
+      ? `<div style="margin-top:4px;font-size:11px;font-weight:400"><span style="color:#5dfc8d">✈ Telegram ${String(u.telegramChatId)}</span>
+           <button onclick="testUserTelegram('${fuid}',this)" style="margin-left:4px;font-size:10px;padding:1px 6px;background:#1a6fa8;border:none;color:#fff;border-radius:3px;cursor:pointer">Test</button></div>`
+      : `<div style="margin-top:4px;font-size:11px;font-weight:400;color:#e94560">✈ No Telegram Chat ID — gets in-app only</div>`;
     return `<tr>
-      <td style="font-weight:600;color:#fff">${u.name||u.username||'—'}${isSelf?' <span class="self-badge">YOU</span>':''}<br><span style="font-size:11px;color:#555;font-weight:400">${u.email||''}</span></td>
+      <td style="font-weight:600;color:#fff">${u.name||u.username||'—'}${isSelf?' <span class="self-badge">YOU</span>':''}<br><span style="font-size:11px;color:#555;font-weight:400">${u.email||''}</span>${tgCell}</td>
       <td>
         ${isPending ? '<span class="pending-badge">PENDING</span><br>' : ''}
         <select class="user-sel" id="rsel-${fuid}" ${isSelf?'disabled':''} onchange="onRoleChange('${fuid}',this.value)">

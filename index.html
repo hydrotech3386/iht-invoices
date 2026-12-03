@@ -91,6 +91,11 @@
   .stk-low{color:#e94560;font-weight:700}
   .stk-type{display:inline-block;padding:1px 7px;border-radius:10px;font-size:10px;font-weight:700}
   .stk-type.in{background:#1e8449;color:#fff}.stk-type.out{background:#c0392b;color:#fff}.stk-type.adjust{background:#7d3c98;color:#fff}
+  .stk-btn.res{background:#2980b9}
+  .stk-res-st{display:inline-block;padding:1px 7px;border-radius:10px;font-size:10px;font-weight:700}
+  .stk-res-st.active{background:#2980b9;color:#fff}.stk-res-st.completed{background:#1e8449;color:#fff}
+  .stk-res-st.cancelled{background:#555;color:#fff}.stk-res-st.expired{background:#7f5a00;color:#fff}
+  .stk-res-st.due{background:#e67e22;color:#fff}
   .stk-total{display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;padding:10px 14px;background:#0f3460;border-radius:8px;border:2px solid #16a085;color:#5dfc8d;font-weight:700}
   .btn-backup{background:#8e44ad;color:#fff}
   .btn-backup:hover{filter:brightness(1.15)}
@@ -239,7 +244,8 @@
   body:not([data-role="management"]) .btn-usermgmt { display:none }
   body:not([data-role="management"]) .btn-export-test { display:none !important }
   body:not([data-role="management"]):not([data-role="admin"]) .btn-commission { display:none }
-  body:not([data-role="management"]):not([data-role="admin"]) .btn-stock { display:none }
+  body:not([data-role="management"]):not([data-role="admin"]):not([data-role="account"]):not([data-role="salesman"]) .btn-stock { display:none }
+  body[data-role="salesman"] .stk-editor-only { display:none !important }
   body[data-role="salesman"] #salesmanFilter { display:none }
   body:not([data-role="salesman"]) .btn-my-adj-req { display:none }
   .btn-all-adj-req{background:#6c3483;color:#fff}
@@ -1140,7 +1146,8 @@
     </div>
     <div class="comm-tabs">
       <button class="comm-tab active" id="stkTabItems" onclick="switchStockTab('items')">Items</button>
-      <button class="comm-tab" id="stkTabHistory" onclick="switchStockTab('history')">In / Out History</button>
+      <button class="comm-tab" id="stkTabRes" onclick="switchStockTab('reservations')">Reservations <span id="stkResCount" style="background:#2980b9;color:#fff;border-radius:10px;padding:0 6px;font-size:10px;margin-left:3px;display:none"></span></button>
+      <button class="comm-tab stk-editor-only" id="stkTabHistory" onclick="switchStockTab('history')">In / Out History</button>
     </div>
     <div class="stk-bar">
       <input type="search" id="stkSearch" placeholder="Search PN, description, reference…" oninput="renderStock()">
@@ -1150,7 +1157,11 @@
       <select id="stkItemFilter" onchange="renderStock()" style="display:none;max-width:220px">
         <option value="">All items</option>
       </select>
-      <button class="stk-btn add" id="stkNewBtn" onclick="openStockItem()">+ New Item</button>
+      <select id="stkResFilter" onchange="renderStock()" style="display:none">
+        <option value="open">Active reservations</option>
+        <option value="all">All (incl. completed / cancelled / expired)</option>
+      </select>
+      <button class="stk-btn add stk-editor-only" id="stkNewBtn" onclick="openStockItem()">+ New Item</button>
       <button class="stk-btn gray" onclick="exportStockCSV()" title="Download as CSV (opens in Excel)">⬇ Excel</button>
     </div>
     <div id="stockContent"><div class="report-empty">Loading…</div></div>
@@ -1209,6 +1220,9 @@
     <div class="form-row" id="stkMoveReasonRow"><label>Reason</label>
       <select id="stkMoveReason"></select>
     </div>
+    <div class="form-row" id="stkMoveResRow" style="display:none"><label>Fulfils reservation</label>
+      <select id="stkMoveRes" onchange="onStockMoveResPick()"></select>
+    </div>
     <div class="form-row"><label>Reference (Invoice no. / PO / DO / Service job)</label>
       <input id="stkMoveRef" list="stkInvList" autocomplete="off">
       <datalist id="stkInvList"></datalist>
@@ -1217,6 +1231,26 @@
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeStockMove()">Cancel</button>
       <button class="btn-confirm" id="stkMoveSave" onclick="saveStockMove()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Stock reservation (salesman) -->
+<div class="modal-bg" id="stockResBg" style="z-index:9700">
+  <div class="modal" style="max-width:460px">
+    <h2>📌 Reserve Item</h2>
+    <input type="hidden" id="stkResItemId">
+    <div id="stkResItemInfo" style="background:#0a1628;border-radius:6px;padding:8px 12px;margin-bottom:12px;font-size:13px"></div>
+    <div class="form-2col">
+      <div class="form-row"><label>Quantity *</label><input id="stkResQty" type="number" min="1" step="1" value="1" oninput="stockResHint()"></div>
+      <div class="form-row"><label>Date required *</label><input id="stkResDate" type="date" onchange="stockResHint()"></div>
+    </div>
+    <div id="stkResHint" style="font-size:12px;color:#7f97b3;margin:-4px 0 10px"></div>
+    <div class="form-row"><label>Customer / Project</label><input id="stkResCust" autocomplete="off"></div>
+    <div class="form-row"><label>Remarks</label><input id="stkResRemark" autocomplete="off"></div>
+    <div class="modal-actions">
+      <button class="btn-cancel" onclick="closeStockRes()">Cancel</button>
+      <button class="btn-confirm" id="stkResSave" onclick="saveStockRes()">Reserve</button>
     </div>
   </div>
 </div>
@@ -5633,19 +5667,63 @@ const STOCK_REASONS = {
   out: ['Sale (invoice)', 'Service job', 'Warranty replacement', 'Damaged / write-off', 'Other'],
   adjust: ['Stock take', 'Correction'],
 };
-let stockData = { items: {}, moves: {} };
+//        stock/reservations/{id} = { itemId, pn, name, qty, dateRequired, holdUntil,
+//                              salesman, uid, customer, remark,
+//                              status:'active'|'completed'|'cancelled'|'expired',
+//                              createdAt, closedAt, closedBy, moveId }
+//  Roles: admin / account / management edit; salesman views (no cost) and reserves.
+//  A reservation holds stock until dateRequired + 14 days; after that it expires
+//  and the qty is released. Recording a Stock Out against it completes it.
+const STOCK_HOLD_DAYS = 14;
+let stockData = { items: {}, moves: {}, reservations: {} };
 let stockRef = null, stockTab = 'items';
+function canStockEdit() { return !!session && ['admin', 'account', 'management'].includes(session.role); }
+function canStockView() { return canStockEdit() || (!!session && session.role === 'salesman'); }
+function stockMyName() { return (session && (session.salesman || session.name)) || ''; }
+function addDaysISO(iso, n) {
+  const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function resHoldUntil(r) { return r.holdUntil || (r.dateRequired ? addDaysISO(r.dateRequired, STOCK_HOLD_DAYS) : ''); }
+// Effective status: an 'active' reservation past its hold date counts as expired
+// even before anyone has written that to the database.
+function resStatus(r) {
+  if (r.status === 'active' && resHoldUntil(r) && isoToday() > resHoldUntil(r)) return 'expired';
+  return r.status || 'active';
+}
+function stockReservedQty(itemId) {
+  return Object.values(stockData.reservations)
+    .filter(r => r.itemId === itemId && resStatus(r) === 'active')
+    .reduce((s, r) => s + (Number(r.qty) || 0), 0);
+}
+// Write 'expired' for lapsed reservations. Transaction so only one client wins
+// and the salesman is notified once.
+function sweepExpiredReservations() {
+  if (!fbReady || !session) return;
+  Object.entries(stockData.reservations).forEach(([id, r]) => {
+    if (r.status !== 'active' || resStatus(r) !== 'expired') return;
+    firebase.database().ref(`stock/reservations/${id}/status`).transaction(s => s === 'active' ? 'expired' : undefined)
+      .then(res => {
+        if (!res.committed) return;
+        firebase.database().ref(`stock/reservations/${id}`).update({ closedAt: Date.now(), closedBy: 'system (hold expired)' }).catch(() => {});
+        const msg = `⌛ <b>Stock Reservation Expired</b>\n\n${r.pn} — ${r.name}\nQty: ${r.qty}\nRequired: ${fmtDate(r.dateRequired)} · held until ${fmtDate(resHoldUntil(r))}\n\nThe item was not collected and is now open. Reserve again if still needed.`;
+        if (salesmanChatIds[r.salesman]) sendTelegramMsg(String(salesmanChatIds[r.salesman]), msg);
+        logNotification(msg, { salesman: r.salesman });
+      }).catch(() => {});
+  });
+}
 const stkEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const stkQty = n => { const v = Number(n) || 0; return Number.isInteger(v) ? String(v) : v.toFixed(2); };
 
 function openStock() {
-  if (!canEditCost()) return;
+  if (!canStockView()) return;
   document.getElementById('stockBg').classList.add('open');
   if (!stockRef && fbReady) {
     stockRef = firebase.database().ref('stock');
     stockRef.on('value', snap => {
       const v = snap.val() || {};
-      stockData = { items: v.items || {}, moves: v.moves || {} };
+      stockData = { items: v.items || {}, moves: v.moves || {}, reservations: v.reservations || {} };
+      sweepExpiredReservations();
       renderStock();
     }, err => {
       document.getElementById('stockContent').innerHTML =
@@ -5664,7 +5742,9 @@ function switchStockTab(t) {
   stockTab = t;
   document.getElementById('stkTabItems').classList.toggle('active', t === 'items');
   document.getElementById('stkTabHistory').classList.toggle('active', t === 'history');
-  document.getElementById('stkItemFilter').style.display = t === 'history' ? '' : 'none';
+  document.getElementById('stkTabRes').classList.toggle('active', t === 'reservations');
+  document.getElementById('stkItemFilter').style.display = t === 'items' ? 'none' : '';
+  document.getElementById('stkResFilter').style.display = t === 'reservations' ? '' : 'none';
   renderStock();
 }
 function stockItemsSorted() {
@@ -5711,12 +5791,17 @@ function filteredStockMoves() {
 function renderStock() {
   if (!document.getElementById('stockBg').classList.contains('open')) return;
   refreshStockFilters();
+  const activeRes = Object.values(stockData.reservations).filter(r => resStatus(r) === 'active').length;
+  const cnt = document.getElementById('stkResCount');
+  cnt.textContent = activeRes; cnt.style.display = activeRes ? '' : 'none';
   const box = document.getElementById('stockContent');
-  if (stockTab === 'history') { box.innerHTML = stockHistoryHtml(); return; }
+  if (stockTab === 'history' && canStockEdit()) { box.innerHTML = stockHistoryHtml(); return; }
+  if (stockTab === 'reservations') { box.innerHTML = stockReservationsHtml(); return; }
 
+  const editor = canStockEdit();
   const items = filteredStockItems();
   if (!Object.keys(stockData.items).length) {
-    box.innerHTML = '<div class="report-empty">No stock items yet. Click <b>+ New Item</b> to add one.</div>';
+    box.innerHTML = `<div class="report-empty">No stock items yet.${editor ? ' Click <b>+ New Item</b> to add one.' : ''}</div>`;
     return;
   }
   if (!items.length) { box.innerHTML = '<div class="report-empty">No items match.</div>'; return; }
@@ -5724,32 +5809,173 @@ function renderStock() {
   const rows = items.map(it => {
     const qty = Number(it.qtyOnHand) || 0;
     const cost = Number(it.unitCost) || 0;
+    const reserved = stockReservedQty(it.id);
+    const avail = qty - reserved;
     const val = qty * cost;
     totalVal += val;
     const low = (Number(it.minQty) || 0) > 0 && qty <= Number(it.minQty);
     if (low) lowCount++;
+    const actions = editor
+      ? `<button class="stk-btn in sm" onclick="openStockMove('${it.id}','in')">+ In</button>
+         <button class="stk-btn out sm" onclick="openStockMove('${it.id}','out')">− Out</button>
+         <button class="stk-btn adj sm" onclick="openStockMove('${it.id}','adjust')" title="Stock take / correction">Adj</button>
+         <button class="stk-btn gray sm" onclick="showStockItemHistory('${it.id}')" title="History">🕘</button>
+         <button class="stk-btn gray sm" onclick="openStockItem('${it.id}')" title="Edit">✏️</button>`
+      : `<button class="stk-btn res sm" onclick="openStockRes('${it.id}')" ${avail > 0 ? '' : 'disabled style="opacity:.4;cursor:not-allowed" title="Nothing available to reserve"'}>📌 Reserve</button>`;
     return `<tr>
       <td><span class="stk-pn">${stkEsc(it.pn)}</span></td>
       <td style="white-space:normal;min-width:180px">${stkEsc(it.name)}${it.location ? `<div style="font-size:10px;color:#7f97b3">📍 ${stkEsc(it.location)}</div>` : ''}</td>
       <td style="color:#aaa">${stkEsc(it.category || '—')}</td>
       <td class="r ${low ? 'stk-low' : ''}" title="${low ? 'At or below minimum qty ' + stkEsc(it.minQty) : ''}">${stkQty(qty)} ${stkEsc(it.unit || '')}${low ? ' ⚠' : ''}</td>
-      <td class="r">${fmtRM(cost)}</td>
-      <td class="r">${fmtRM(val)}</td>
-      <td class="c">
-        <button class="stk-btn in sm" onclick="openStockMove('${it.id}','in')">+ In</button>
-        <button class="stk-btn out sm" onclick="openStockMove('${it.id}','out')">− Out</button>
-        <button class="stk-btn adj sm" onclick="openStockMove('${it.id}','adjust')" title="Stock take / correction">Adj</button>
-        <button class="stk-btn gray sm" onclick="showStockItemHistory('${it.id}')" title="History">🕘</button>
-        <button class="stk-btn gray sm" onclick="openStockItem('${it.id}')" title="Edit">✏️</button>
-      </td>
+      <td class="r" style="color:${reserved ? '#4fc3f7' : '#555'}">${reserved ? `<span style="cursor:pointer;text-decoration:underline" onclick="showStockItemReservations('${it.id}')">${stkQty(reserved)}</span>` : '—'}</td>
+      <td class="r" style="font-weight:700;color:${avail > 0 ? '#5dfc8d' : '#e94560'}">${stkQty(avail)}</td>
+      ${editor ? `<td class="r">${fmtRM(cost)}</td><td class="r">${fmtRM(val)}</td>` : ''}
+      <td class="c">${actions}</td>
     </tr>`;
   }).join('');
   box.innerHTML = `<div class="stk-wrap"><table class="stk-table">
       <thead><tr><th>PN</th><th>Description</th><th>Category</th><th class="r">Qty in hand</th>
-        <th class="r">Cost / unit</th><th class="r">Stock value</th><th class="c">Actions</th></tr></thead>
+        <th class="r">Reserved</th><th class="r">Available</th>
+        ${editor ? '<th class="r">Cost / unit</th><th class="r">Stock value</th>' : ''}<th class="c">Actions</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div class="stk-total"><span>${items.length} item(s)${lowCount ? ` · <span style="color:#e94560">${lowCount} low stock</span>` : ''}</span>
-      <span>Total stock value: ${fmtRM(totalVal)}</span></div>`;
+      ${editor ? `<span>Total stock value: ${fmtRM(totalVal)}</span>` : ''}</div>`;
+}
+function showStockItemReservations(id) {
+  document.getElementById('stkSearch').value = '';
+  switchStockTab('reservations');
+  document.getElementById('stkItemFilter').value = id;
+  document.getElementById('stkResFilter').value = 'open';
+  renderStock();
+}
+function filteredStockReservations() {
+  const q = document.getElementById('stkSearch').value.trim().toLowerCase();
+  const cat = document.getElementById('stkCatFilter').value;
+  const itemF = document.getElementById('stkItemFilter').value;
+  const openOnly = document.getElementById('stkResFilter').value === 'open';
+  const rank = { active: 0, expired: 1, completed: 2, cancelled: 3 };
+  return Object.entries(stockData.reservations).map(([id, r]) => ({ id, ...r, st: resStatus(r) }))
+    .filter(r => {
+      const it = stockData.items[r.itemId] || {};
+      if (openOnly && r.st !== 'active') return false;
+      if (itemF && r.itemId !== itemF) return false;
+      if (cat && it.category !== cat) return false;
+      if (!q) return true;
+      return [it.pn || r.pn, it.name || r.name, r.salesman, r.customer, r.remark]
+        .some(f => String(f || '').toLowerCase().includes(q));
+    })
+    .sort((a, b) => (rank[a.st] - rank[b.st]) || (a.dateRequired || '').localeCompare(b.dateRequired || ''));
+}
+function stockReservationsHtml() {
+  const list = filteredStockReservations();
+  if (!list.length) return '<div class="report-empty">No reservations.</div>';
+  const editor = canStockEdit(), me = stockMyName(), today = isoToday();
+  const rows = list.map(r => {
+    const it = stockData.items[r.itemId] || {};
+    const hold = resHoldUntil(r);
+    const due = r.st === 'active' && r.dateRequired <= today;
+    const stLabel = r.st === 'active' ? (due ? 'DUE' : 'ACTIVE') : r.st.toUpperCase();
+    let actions = '';
+    if (r.st === 'active') {
+      if (editor) actions += `<button class="stk-btn out sm" onclick="openStockMove('${r.itemId}','out','${r.id}')">− Out (collected)</button> `;
+      if (editor || r.salesman === me) actions += `<button class="stk-btn gray sm" onclick="cancelStockRes('${r.id}')">Cancel</button>`;
+    }
+    const closed = r.st !== 'active' && r.closedAt
+      ? `<div style="font-size:10px;color:#7f97b3">${new Date(r.closedAt).toLocaleDateString('en-GB')}${r.closedBy ? ' · ' + stkEsc(r.closedBy) : ''}</div>` : '';
+    return `<tr>
+      <td><span class="stk-res-st ${due ? 'due' : r.st}">${stLabel}</span>${closed}</td>
+      <td><span class="stk-pn">${stkEsc(it.pn || r.pn)}</span></td>
+      <td style="white-space:normal;min-width:160px">${stkEsc(it.name || r.name)}</td>
+      <td class="r" style="font-weight:700">${stkQty(r.qty)}</td>
+      <td style="font-weight:600">${stkEsc(r.salesman)}</td>
+      <td>${fmtDate(r.dateRequired)}</td>
+      <td style="color:${r.st === 'active' ? '#f39c12' : '#7f97b3'}">${fmtDate(hold)}</td>
+      <td style="white-space:normal;min-width:120px">${stkEsc(r.customer || '')}${r.remark ? `<div style="font-size:11px;color:#aaa">${stkEsc(r.remark)}</div>` : ''}</td>
+      <td class="c">${actions}</td>
+    </tr>`;
+  }).join('');
+  return `<div class="stk-wrap"><table class="stk-table">
+      <thead><tr><th>Status</th><th>PN</th><th>Description</th><th class="r">Qty</th><th>Salesman</th>
+        <th>Date required</th><th>Held until</th><th>Customer / Remarks</th><th class="c">Actions</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+    <div class="stk-total"><span>${list.length} reservation(s)</span>
+      <span style="color:#7f97b3;font-weight:400;font-size:12px">Held for ${STOCK_HOLD_DAYS} days from the date required, then released automatically.</span></div>`;
+}
+
+// ---- Reservations (salesman) ----
+function openStockRes(id) {
+  if (!canStockView()) return;
+  const it = stockData.items[id];
+  if (!it) return;
+  const avail = (Number(it.qtyOnHand) || 0) - stockReservedQty(id);
+  document.getElementById('stkResItemId').value = id;
+  document.getElementById('stkResItemInfo').innerHTML =
+    `<span class="stk-pn">${stkEsc(it.pn)}</span> — ${stkEsc(it.name)}<br>
+     <span style="color:#aaa;font-size:12px">Available to reserve: <b style="color:#5dfc8d">${stkQty(avail)} ${stkEsc(it.unit || '')}</b></span>`;
+  const q = document.getElementById('stkResQty');
+  q.value = 1; q.max = avail;
+  const d = document.getElementById('stkResDate');
+  d.value = isoToday(); d.min = isoToday();
+  document.getElementById('stkResCust').value = '';
+  document.getElementById('stkResRemark').value = '';
+  document.getElementById('stkResSave').disabled = false;
+  stockResHint();
+  document.getElementById('stockResBg').classList.add('open');
+}
+function closeStockRes() { document.getElementById('stockResBg').classList.remove('open'); }
+function stockResHint() {
+  const d = document.getElementById('stkResDate').value;
+  document.getElementById('stkResHint').innerHTML = d
+    ? `Held until <b style="color:#f39c12">${fmtDate(addDaysISO(d, STOCK_HOLD_DAYS))}</b>. If not collected by then, the reservation is cancelled automatically.`
+    : '';
+}
+async function saveStockRes() {
+  if (!canStockView()) return;
+  const id = document.getElementById('stkResItemId').value;
+  const it = stockData.items[id];
+  if (!it) return;
+  const qty = parseFloat(document.getElementById('stkResQty').value);
+  const dateRequired = document.getElementById('stkResDate').value;
+  if (isNaN(qty) || qty <= 0) { alert('Enter a valid quantity.'); return; }
+  if (!dateRequired) { alert('Enter the date required.'); return; }
+  if (dateRequired < isoToday()) { alert('Date required cannot be in the past.'); return; }
+  const avail = (Number(it.qtyOnHand) || 0) - stockReservedQty(id);
+  if (qty > avail) { alert(`Only ${stkQty(avail)} available to reserve.`); return; }
+  const salesman = stockMyName();
+  const rec = {
+    itemId: id, pn: it.pn, name: it.name, qty, dateRequired,
+    holdUntil: addDaysISO(dateRequired, STOCK_HOLD_DAYS),
+    salesman, uid: (session && session.uid) || '',
+    customer: document.getElementById('stkResCust').value.trim(),
+    remark: document.getElementById('stkResRemark').value.trim(),
+    status: 'active', createdAt: Date.now(),
+  };
+  const btn = document.getElementById('stkResSave');
+  btn.disabled = true;
+  try {
+    await firebase.database().ref('stock/reservations').push(rec);
+    const msg = `📌 <b>Stock Reserved</b>\n\n${rec.pn} — ${rec.name}\nQty: ${stkQty(qty)} ${it.unit || ''}\nBy: ${salesman}\nDate required: ${fmtDate(dateRequired)}\nHeld until: ${fmtDate(rec.holdUntil)}` +
+      (rec.customer ? `\nCustomer: ${rec.customer}` : '') + (rec.remark ? `\nRemarks: ${rec.remark}` : '');
+    notifyRoles(['account', 'admin'], msg);
+    logNotification(msg, { roles: ['account', 'admin'] });
+    closeStockRes();
+    alert(`Reserved. Account and Admin have been notified.\n\nPlease collect by ${fmtDate(rec.holdUntil)}.`);
+  } catch (e) { stockErr(e); }
+  btn.disabled = false;
+}
+async function cancelStockRes(resId) {
+  const r = stockData.reservations[resId];
+  if (!r || resStatus(r) !== 'active') return;
+  if (!canStockEdit() && r.salesman !== stockMyName()) return;
+  if (!confirm(`Cancel reservation of ${stkQty(r.qty)} × ${r.pn} for ${r.salesman}?`)) return;
+  try {
+    await firebase.database().ref(`stock/reservations/${resId}`).update({ status: 'cancelled', closedAt: Date.now(), closedBy: stockWho() });
+    if (r.salesman !== stockMyName()) {
+      const msg = `❌ <b>Stock Reservation Cancelled</b>\n\n${r.pn} — ${r.name}\nQty: ${stkQty(r.qty)}\nCancelled by: ${stockWho()}`;
+      if (salesmanChatIds[r.salesman]) sendTelegramMsg(String(salesmanChatIds[r.salesman]), msg);
+      logNotification(msg, { salesman: r.salesman });
+    }
+  } catch (e) { stockErr(e); }
 }
 function stockHistoryHtml() {
   const moves = filteredStockMoves();
@@ -5790,7 +6016,7 @@ function showStockItemHistory(id) {
 
 // ---- Item add / edit ----
 function openStockItem(id) {
-  if (!canEditCost()) return;
+  if (!canStockEdit()) return;
   const it = id ? stockData.items[id] : null;
   document.getElementById('stkItemTitle').textContent = it ? 'Edit Stock Item' : 'New Stock Item';
   document.getElementById('stkItemId').value = id || '';
@@ -5817,7 +6043,7 @@ function stockErr(e) {
     (/permission/i.test(msg) ? '\n\nThe Firebase database rules need to allow writing to the "stock" path.' : ''));
 }
 async function saveStockItem() {
-  if (!canEditCost()) return;
+  if (!canStockEdit()) return;
   const id = document.getElementById('stkItemId').value;
   const pn = document.getElementById('stkPn').value.trim();
   const name = document.getElementById('stkName').value.trim();
@@ -5871,8 +6097,8 @@ async function deleteStockItem() {
 }
 
 // ---- Stock In / Out / Adjust ----
-function openStockMove(id, type) {
-  if (!canEditCost()) return;
+function openStockMove(id, type, resId) {
+  if (!canStockEdit()) return;
   const it = stockData.items[id];
   if (!it) return;
   const titles = { in: '➕ Stock In', out: '➖ Stock Out', adjust: '⚖️ Stock Adjustment (stock take)' };
@@ -5894,13 +6120,31 @@ function openStockMove(id, type) {
     .slice().sort((a, b) => (b.invoiceDate || '').localeCompare(a.invoiceDate || ''))
     .slice(0, 300).filter(i => i.invoiceNo)
     .map(i => `<option value="${stkEsc(i.invoiceNo)}">${stkEsc(i.customer || '')}</option>`).join('');
+  // Stock Out can fulfil one of this item's active reservations
+  const resList = type === 'out'
+    ? Object.entries(stockData.reservations).filter(([, r]) => r.itemId === id && resStatus(r) === 'active')
+        .sort((a, b) => (a[1].dateRequired || '').localeCompare(b[1].dateRequired || ''))
+    : [];
+  document.getElementById('stkMoveResRow').style.display = resList.length ? '' : 'none';
+  document.getElementById('stkMoveRes').innerHTML = '<option value="">— Not for a reservation —</option>' +
+    resList.map(([rid, r]) => `<option value="${rid}"${rid === resId ? ' selected' : ''}>${stkEsc(r.salesman)} · ${stkQty(r.qty)} · required ${fmtDate(r.dateRequired)}${r.customer ? ' · ' + stkEsc(r.customer) : ''}</option>`).join('');
+  if (resId) onStockMoveResPick();
   document.getElementById('stkMoveSave').disabled = false;
   document.getElementById('stockMoveBg').classList.add('open');
   setTimeout(() => document.getElementById('stkMoveQty').focus(), 50);
 }
 function closeStockMove() { document.getElementById('stockMoveBg').classList.remove('open'); }
+function onStockMoveResPick() {
+  const r = stockData.reservations[document.getElementById('stkMoveRes').value];
+  if (!r) return;
+  document.getElementById('stkMoveQty').value = r.qty;
+  const reason = document.getElementById('stkMoveReason');
+  if (!reason.value || reason.selectedIndex === 0) reason.value = 'Sale (invoice)';
+  if (!document.getElementById('stkMoveRef').value) document.getElementById('stkMoveRef').value = r.customer || '';
+  document.getElementById('stkMoveRemark').value = `Reserved by ${r.salesman}` + (r.remark ? ` — ${r.remark}` : '');
+}
 async function saveStockMove() {
-  if (!canEditCost()) return;
+  if (!canStockEdit()) return;
   const id = document.getElementById('stkMoveItemId').value;
   const type = document.getElementById('stkMoveType').value;
   const it = stockData.items[id];
@@ -5914,6 +6158,13 @@ async function saveStockMove() {
   if (type === 'out' && qtyIn > cur &&
       !confirm(`Only ${stkQty(cur)} in hand — taking out ${stkQty(qtyIn)} will make the balance negative.\n\nContinue anyway?`)) return;
   if (type === 'adjust' && qtyIn === cur) { alert('Counted qty is the same as the qty in hand — nothing to adjust.'); return; }
+  const resId = type === 'out' ? document.getElementById('stkMoveRes').value : '';
+  const resv = resId ? stockData.reservations[resId] : null;
+  if (type === 'out' && !resv) {
+    const free = cur - stockReservedQty(id);
+    if (qtyIn > free && qtyIn <= cur &&
+        !confirm(`Only ${stkQty(Math.max(0, free))} is unreserved — taking ${stkQty(qtyIn)} will use stock reserved by a salesman.\n\nIf this is for a reservation, pick it under "Fulfils reservation".\n\nContinue anyway?`)) return;
+  }
 
   const btn = document.getElementById('stkMoveSave');
   btn.disabled = true;
@@ -5942,13 +6193,28 @@ async function saveStockMove() {
       return item;
     });
     if (!res.committed || !res.snapshot.exists()) throw new Error('Item no longer exists.');
-    await firebase.database().ref('stock/moves').push({
+    const moveRef = firebase.database().ref('stock/moves').push();
+    const move = {
       itemId: id, pn: it.pn, name: it.name, type, qty: delta, unitCost: moveCost, date,
       reason: document.getElementById('stkMoveReason').value,
       ref: document.getElementById('stkMoveRef').value.trim(),
       remark: document.getElementById('stkMoveRemark').value.trim(),
       balanceAfter: balance, by: stockWho(), at: Date.now(),
-    });
+    };
+    if (resv) { move.reservationId = resId; move.reservedBy = resv.salesman; }
+    const upd = { [`stock/moves/${moveRef.key}`]: move };
+    if (resv) {
+      upd[`stock/reservations/${resId}/status`] = 'completed';
+      upd[`stock/reservations/${resId}/closedAt`] = Date.now();
+      upd[`stock/reservations/${resId}/closedBy`] = stockWho();
+      upd[`stock/reservations/${resId}/moveId`] = moveRef.key;
+    }
+    await firebase.database().ref().update(upd);
+    if (resv) {
+      const msg = `✅ <b>Reserved Stock Collected</b>\n\n${it.pn} — ${it.name}\nQty out: ${stkQty(qtyIn)}\nReserved by: ${resv.salesman}\nRecorded by: ${stockWho()} on ${fmtDate(date)}`;
+      if (salesmanChatIds[resv.salesman]) sendTelegramMsg(String(salesmanChatIds[resv.salesman]), msg);
+      logNotification(msg, { salesman: resv.salesman });
+    }
     closeStockMove();
   } catch (e) { stockErr(e); }
   btn.disabled = false;
@@ -5966,11 +6232,25 @@ function exportStockCSV() {
         m.balanceAfter, m.reason, m.ref, m.remark, m.by]);
     });
     name = 'Stock History';
-  } else {
-    rows = [['PN', 'Description', 'Category', 'Unit', 'Qty in hand', 'Cost/unit (RM)', 'Stock value (RM)', 'Min qty', 'Location', 'Notes']];
+  } else if (stockTab === 'reservations') {
+    rows = [['Status', 'PN', 'Description', 'Qty', 'Salesman', 'Date required', 'Held until', 'Customer / Project', 'Remarks']];
+    filteredStockReservations().forEach(r => {
+      const it = stockData.items[r.itemId] || {};
+      rows.push([r.st.toUpperCase(), it.pn || r.pn, it.name || r.name, r.qty, r.salesman, r.dateRequired, resHoldUntil(r), r.customer, r.remark]);
+    });
+    name = 'Stock Reservations';
+  } else if (!canStockEdit()) {
+    rows = [['PN', 'Description', 'Category', 'Unit', 'Qty in hand', 'Reserved', 'Available', 'Location']];
     filteredStockItems().forEach(it => {
-      const q = Number(it.qtyOnHand) || 0, c = Number(it.unitCost) || 0;
-      rows.push([it.pn, it.name, it.category, it.unit, q, c.toFixed(2), (q * c).toFixed(2), it.minQty || '', it.location, it.notes]);
+      const q = Number(it.qtyOnHand) || 0, rs = stockReservedQty(it.id);
+      rows.push([it.pn, it.name, it.category, it.unit, q, rs, q - rs, it.location]);
+    });
+    name = 'Stock Inventory';
+  } else {
+    rows = [['PN', 'Description', 'Category', 'Unit', 'Qty in hand', 'Reserved', 'Available', 'Cost/unit (RM)', 'Stock value (RM)', 'Min qty', 'Location', 'Notes']];
+    filteredStockItems().forEach(it => {
+      const q = Number(it.qtyOnHand) || 0, c = Number(it.unitCost) || 0, rs = stockReservedQty(it.id);
+      rows.push([it.pn, it.name, it.category, it.unit, q, rs, q - rs, c.toFixed(2), (q * c).toFixed(2), it.minQty || '', it.location, it.notes]);
     });
     name = 'Stock Inventory';
   }
@@ -7259,7 +7539,8 @@ document.addEventListener('keydown', e => {
     document.getElementById('myAdjRequestsBg').classList.remove('open');
     document.getElementById('allAdjRequestsBg').classList.remove('open');
     document.getElementById('commissionBg').classList.remove('open');
-    if (document.getElementById('stockMoveBg').classList.contains('open')) closeStockMove();
+    if (document.getElementById('stockResBg').classList.contains('open')) closeStockRes();
+    else if (document.getElementById('stockMoveBg').classList.contains('open')) closeStockMove();
     else if (document.getElementById('stockItemBg').classList.contains('open')) closeStockItem();
     else if (document.getElementById('stockBg').classList.contains('open')) closeStock();
     document.getElementById('userMgmtBg').classList.remove('open');

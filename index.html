@@ -7278,21 +7278,124 @@ async function openProfileModal() {
     <div class="section-divider">Linked Devices</div>
     <div style="background:#0d1628;border-radius:7px;padding:4px 12px;margin-bottom:10px">${deviceRows}</div>
     <div class="section-divider">Telegram Notifications</div>
-    <div class="form-row">
-      <label>Your Telegram Chat ID</label>
-      <input type="text" id="myTelegramId" placeholder="e.g. 123456789"
-        value="${session.telegramChatId||''}" inputmode="numeric">
+    <div id="tgConnectBox" style="background:#0d1628;border-radius:7px;padding:10px 12px;margin-bottom:10px">
+      <div id="tgConnectStatus" style="font-size:13px;margin-bottom:8px">${session.telegramChatId
+        ? '<span style="color:#5dfc8d">✅ Connected</span> <span style="color:#7f97b3;font-size:11px">(Chat ID ' + session.telegramChatId + ')</span>'
+        : '<span style="color:#e94560">Not connected — you only get notifications inside the app.</span>'}</div>
+      <div id="tgConnectAction"><span style="color:#7f97b3;font-size:12px">Loading…</span></div>
     </div>
-    <p style="font-size:12px;color:#555;margin-top:6px;line-height:1.5">
-      Don't know your Chat ID?<br>
-      Open Telegram → search <b style="color:#4fc3f7">@userinfobot</b> → press Start.<br>
-      It replies instantly with your ID number.
-    </p>`;
-  setTimeout(() => document.getElementById('myTelegramId')?.focus(), 100);
+    <details style="margin-top:4px">
+      <summary style="font-size:12px;color:#7f97b3;cursor:pointer">Enter Chat ID manually</summary>
+      <div class="form-row" style="margin-top:8px">
+        <label>Your Telegram Chat ID</label>
+        <input type="text" id="myTelegramId" placeholder="e.g. 123456789"
+          value="${session.telegramChatId||''}" inputmode="numeric">
+      </div>
+      <p style="font-size:12px;color:#555;margin-top:6px;line-height:1.5">
+        Open Telegram → search <b style="color:#4fc3f7">@userinfobot</b> → press Start. It replies with your ID number.
+        Then press <b>Save</b> below.
+      </p>
+    </details>`;
+  prepareTelegramConnect();
 }
 function closeProfileModal() {
   document.getElementById('profileBg').classList.remove('open');
+  stopTelegramConnect();
 }
+
+// ---- Connect Telegram (no copying Chat IDs) ----
+// The user opens t.me/<bot>?start=<one-time code> and presses START. Telegram
+// then delivers "/start <code>" to the bot; we read it with getUpdates and
+// take the chat id from that message. Works as long as the bot has no webhook.
+let tgBotUsername = '';
+let tgConnect = null;   // { code, timer, until }
+async function prepareTelegramConnect() {
+  const box = document.getElementById('tgConnectAction');
+  if (!box) return;
+  const token = appSettings.telegramBotToken;
+  if (!token) { box.innerHTML = '<span style="color:#e94560;font-size:12px">Telegram is not set up yet — ask Management to save the bot token.</span>'; return; }
+  if (!tgBotUsername) {
+    try {
+      const me = await (await fetch(`https://api.telegram.org/bot${token}/getMe`)).json();
+      if (me.ok) tgBotUsername = me.result.username;
+    } catch (e) {}
+  }
+  if (!tgBotUsername) { box.innerHTML = '<span style="color:#e94560;font-size:12px">Cannot reach Telegram right now. Try again later, or enter your Chat ID manually below.</span>'; return; }
+  const code = 'iht' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
+  tgConnect = { code, timer: null, until: 0 };
+  const label = session.telegramChatId ? '🔄 Reconnect Telegram' : '✈ Connect Telegram';
+  // A real link (not window.open after an await) so phones open the Telegram app reliably.
+  box.innerHTML = `
+    <a href="https://t.me/${tgBotUsername}?start=${code}" target="_blank" rel="noopener" onclick="beginTelegramConnect()"
+       style="display:inline-block;background:#229ED9;color:#fff;text-decoration:none;border-radius:6px;padding:8px 16px;font-weight:600;font-size:13px">${label}</a>
+    <div style="font-size:11px;color:#7f97b3;margin-top:6px;line-height:1.5">
+      Opens <b style="color:#4fc3f7">@${tgBotUsername}</b> in Telegram. Press <b>START</b> there, then come back to this page.
+    </div>
+    <div id="tgConnectWait" style="display:none;margin-top:8px;font-size:12px;color:#f39c12"></div>`;
+}
+function beginTelegramConnect() {
+  if (!tgConnect) return;
+  tgConnect.until = Date.now() + 3 * 60 * 1000;
+  const w = document.getElementById('tgConnectWait');
+  if (w) {
+    w.style.display = '';
+    w.innerHTML = `⏳ Waiting for you to press START in Telegram…
+      <button onclick="pollTelegramConnect()" style="margin-left:6px;font-size:11px;padding:2px 8px;background:#1a6fa8;border:none;color:#fff;border-radius:4px;cursor:pointer">I pressed START</button>`;
+  }
+  clearInterval(tgConnect.timer);
+  tgConnect.timer = setInterval(pollTelegramConnect, 3000);
+}
+function stopTelegramConnect() {
+  if (tgConnect && tgConnect.timer) clearInterval(tgConnect.timer);
+  tgConnect = null;
+}
+async function pollTelegramConnect() {
+  if (!tgConnect || tgConnect.busy) return;
+  const w = document.getElementById('tgConnectWait');
+  if (tgConnect.until && Date.now() > tgConnect.until) {
+    clearInterval(tgConnect.timer); tgConnect.timer = null;
+    if (w) w.innerHTML = '<span style="color:#e94560">Timed out. Tap Connect Telegram again and press START in Telegram.</span>';
+    return;
+  }
+  tgConnect.busy = true;
+  try {
+    const token = appSettings.telegramBotToken;
+    // No offset: we only read, never mark updates as handled for anyone else.
+    const r = await fetch(`https://api.telegram.org/bot${token}/getUpdates?timeout=0&allowed_updates=%5B%22message%22%5D`);
+    const j = await r.json();
+    if (!j.ok) {
+      if (j.error_code === 409) {
+        clearInterval(tgConnect.timer); tgConnect.timer = null;
+        if (w) w.innerHTML = '<span style="color:#e94560">This bot is set up in a way that blocks automatic connect. Please enter your Chat ID manually below.</span>';
+      }
+      return;
+    }
+    const hit = (j.result || []).reverse().find(u => u.message && typeof u.message.text === 'string'
+      && u.message.text.trim() === `/start ${tgConnect.code}`);
+    if (!hit) return;
+    const chatId = String(hit.message.chat.id);
+    clearInterval(tgConnect.timer); tgConnect.timer = null;
+    await usersRef.child(session.uid).update({ telegramChatId: chatId });
+    session.telegramChatId = chatId;
+    sessionStorage.setItem('iht_session', JSON.stringify(session));
+    usersRef.once('value').then(snap => rebuildChatIds(snap.val() || {}));
+    sendTelegramMsg(chatId, `✅ <b>Telegram connected</b>\n\nHi ${session.name || ''}, you will now receive Invoice Tracker notifications here.`);
+    const st = document.getElementById('tgConnectStatus');
+    if (st) st.innerHTML = `<span style="color:#5dfc8d">✅ Connected</span> <span style="color:#7f97b3;font-size:11px">(Chat ID ${chatId})</span>`;
+    const inp = document.getElementById('myTelegramId');
+    if (inp) inp.value = chatId;
+    if (w) w.innerHTML = '<span style="color:#5dfc8d">Done! Check Telegram for a confirmation message.</span>';
+    tgConnect = null;
+  } catch (e) {
+    // Network hiccup — keep polling until timeout
+  } finally {
+    if (tgConnect) tgConnect.busy = false;
+  }
+}
+// Phones often pause the page while Telegram is open — check as soon as it's back.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && tgConnect && tgConnect.timer) pollTelegramConnect();
+});
 async function requestDeviceChange(devKey) {
   const typeName = devKey === 'linkedMobile' ? 'mobile' : 'desktop/laptop';
   if (!confirm(`Request to change your linked ${typeName}?\nAn admin will need to approve before you can link a new device.`)) return;

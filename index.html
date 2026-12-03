@@ -7424,12 +7424,14 @@ function openCommentsModal(id) {
   if (!inv) return;
   document.getElementById('commentsTitle').textContent = `💬 ${inv.invoiceNo} — ${inv.customer}`;
   document.getElementById('fCommentText').value = '';
+  editingCommentIdx = null;
   renderCommentList(inv);
   document.getElementById('commentsBg').classList.add('open');
 }
 function closeCommentsModal() {
   document.getElementById('commentsBg').classList.remove('open');
   commentsId = null;
+  editingCommentIdx = null;
 }
 function renderCommentList(inv) {
   const cmts = inv.comments || [];
@@ -7438,29 +7440,46 @@ function renderCommentList(inv) {
     el.innerHTML = '<div class="comment-empty">No comments yet. Be the first to comment.</div>';
     return;
   }
-  el.innerHTML = cmts.map(c => {
+  const escTxt = s => String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  el.innerHTML = cmts.map((c, i) => {
     const badge = c.role ? `<span class="comment-rolebadge ${c.role}">${c.role}</span>` : '';
     const time = c.createdAt ? new Date(c.createdAt).toLocaleString('en-MY',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
+    const edited = c.editedAt ? ' <span style="font-size:10px;color:#7f97b3;font-style:italic">(edited)</span>' : '';
+    const own = isOwnComment(c);
+    const tools = own && editingCommentIdx !== i
+      ? `<span style="margin-left:auto;display:flex;gap:4px">
+           <button onclick="startEditComment(${i})" title="Edit" style="background:none;border:none;cursor:pointer;font-size:13px;padding:0 3px">✏️</button>
+           <button onclick="deleteComment(${i})" title="Delete" style="background:none;border:none;cursor:pointer;font-size:13px;padding:0 3px">🗑</button>
+         </span>` : '';
+    const body = editingCommentIdx === i
+      ? `<textarea id="cmtEditBox" style="width:100%;min-height:60px;background:#0f3460;border:1px solid #4fc3f7;color:#fff;border-radius:6px;padding:6px 8px;font-size:13px;font-family:inherit;resize:vertical">${escTxt(c.text)}</textarea>
+         <div style="display:flex;gap:6px;justify-content:flex-end;margin-top:4px">
+           <button onclick="cancelEditComment()" style="background:#555;color:#fff;border:none;border-radius:5px;padding:4px 12px;cursor:pointer;font-size:12px">Cancel</button>
+           <button onclick="saveEditComment(${i})" style="background:#27ae60;color:#fff;border:none;border-radius:5px;padding:4px 12px;cursor:pointer;font-size:12px;font-weight:600">Save</button>
+         </div>`
+      : `<div class="comment-text">${escTxt(c.text).replace(/\n/g,'<br>')}${edited}</div>`;
     return `<div class="comment-item">
-      <div class="comment-hd">
-        <span class="comment-author">${c.author||'Unknown'}</span>
+      <div class="comment-hd" style="display:flex;align-items:center;gap:6px">
+        <span class="comment-author">${escTxt(c.author||'Unknown')}</span>
         ${badge}
         <span class="comment-time">${time}</span>
+        ${tools}
       </div>
-      <div class="comment-text">${c.text.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>')}</div>
+      ${body}
     </div>`;
   }).join('');
-  el.scrollTop = el.scrollHeight;
+  if (editingCommentIdx === null) el.scrollTop = el.scrollHeight;
+  else { const b = document.getElementById('cmtEditBox'); if (b) { b.focus(); b.setSelectionRange(b.value.length, b.value.length); } }
 }
-function addComment() {
-  if (!session) return;
-  const inv = state.invoices.find(i => i.id === commentsId);
-  if (!inv) return;
-  const text = document.getElementById('fCommentText').value.trim();
-  if (!text) { alert('Please enter a comment.'); return; }
-  if (!Array.isArray(inv.comments)) inv.comments = [];
-  inv.comments.push({ text, author: session.name||session.email, role: session.role, createdAt: Date.now() });
-  document.getElementById('fCommentText').value = '';
+// ---- Edit / delete own comments ----
+let editingCommentIdx = null;
+function isOwnComment(c) {
+  if (!session || !c) return false;
+  if (c.authorUid) return c.authorUid === session.uid;
+  // Older comments have no uid — fall back to the author name
+  return (c.author || '') === (session.name || session.email);
+}
+function persistComments(inv) {
   renderCommentList(inv);
   renderList();
   state.lastModified = Date.now();
@@ -7470,6 +7489,49 @@ function addComment() {
     fbRef.set(toSave).then(() => setSyncStatus('synced')).catch(() => setSyncStatus('offline'));
   }
   if (canWrite()) localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+}
+function startEditComment(i) {
+  editingCommentIdx = i;
+  const inv = state.invoices.find(x => x.id === commentsId);
+  if (inv) renderCommentList(inv);
+}
+function cancelEditComment() {
+  editingCommentIdx = null;
+  const inv = state.invoices.find(x => x.id === commentsId);
+  if (inv) renderCommentList(inv);
+}
+function saveEditComment(i) {
+  const inv = state.invoices.find(x => x.id === commentsId);
+  const c = inv && inv.comments && inv.comments[i];
+  if (!c || !isOwnComment(c)) return;
+  const text = (document.getElementById('cmtEditBox').value || '').trim();
+  if (!text) { alert('Comment cannot be empty. Use 🗑 to delete it instead.'); return; }
+  editingCommentIdx = null;
+  if (text === c.text) { renderCommentList(inv); return; }
+  c.text = text;
+  c.editedAt = Date.now();
+  persistComments(inv);
+}
+function deleteComment(i) {
+  const inv = state.invoices.find(x => x.id === commentsId);
+  const c = inv && inv.comments && inv.comments[i];
+  if (!c || !isOwnComment(c)) return;
+  if (!confirm('Delete this comment?')) return;
+  inv.comments.splice(i, 1);
+  editingCommentIdx = null;
+  persistComments(inv);
+}
+function addComment() {
+  if (!session) return;
+  const inv = state.invoices.find(i => i.id === commentsId);
+  if (!inv) return;
+  const text = document.getElementById('fCommentText').value.trim();
+  if (!text) { alert('Please enter a comment.'); return; }
+  if (!Array.isArray(inv.comments)) inv.comments = [];
+  inv.comments.push({ text, author: session.name||session.email, authorUid: session.uid || null, role: session.role, createdAt: Date.now() });
+  document.getElementById('fCommentText').value = '';
+  editingCommentIdx = null;
+  persistComments(inv);
   // Notify all roles (management, admin, account)
   const cmtMsg = `💬 <b>New Comment</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nBy: ${session.name||session.email} (${session.role})\n\n"${text}"`;
   notifyRoles(['management', 'admin', 'account'], cmtMsg);

@@ -1190,11 +1190,12 @@
       <div class="form-row"><label>Location</label><input id="stkLoc" placeholder="e.g. Store A"></div>
     </div>
     <div id="stkOpeningRow">
-      <div class="section-divider">Opening stock</div>
+      <div class="section-divider" id="stkQtySection">Opening stock</div>
       <div class="form-2col">
-        <div class="form-row"><label>Opening qty</label><input id="stkOpenQty" type="number" min="0" step="1" placeholder="0"></div>
+        <div class="form-row"><label id="stkOpenQtyLbl">Opening qty</label><input id="stkOpenQty" type="number" min="0" step="1" placeholder="0"></div>
         <div class="form-row"><label>Cost per unit (RM)</label><input id="stkOpenCost" type="number" min="0" step="0.01" placeholder="0.00"></div>
       </div>
+      <div id="stkQtyHint" style="display:none;font-size:11px;color:#7f97b3;margin:-6px 0 10px">Changing these is recorded in the In / Out History as an adjustment.</div>
     </div>
     <div class="form-row"><label>Notes</label><textarea id="stkNotes"></textarea></div>
     <div class="modal-actions">
@@ -6029,9 +6030,11 @@ function openStockItem(id) {
   document.getElementById('stkMin').value = it && it.minQty ? it.minQty : '';
   document.getElementById('stkLoc').value = it ? it.location || '' : '';
   document.getElementById('stkNotes').value = it ? it.notes || '' : '';
-  document.getElementById('stkOpenQty').value = '';
-  document.getElementById('stkOpenCost').value = '';
-  document.getElementById('stkOpeningRow').style.display = it ? 'none' : '';
+  document.getElementById('stkOpenQty').value = it ? (Number(it.qtyOnHand) || 0) : '';
+  document.getElementById('stkOpenCost').value = it ? (Number(it.unitCost) || 0) : '';
+  document.getElementById('stkQtySection').textContent = it ? 'Stock' : 'Opening stock';
+  document.getElementById('stkOpenQtyLbl').textContent = it ? 'Qty in hand' : 'Opening qty';
+  document.getElementById('stkQtyHint').style.display = it ? '' : 'none';
   document.getElementById('stkDeleteBtn').style.display = it ? '' : 'none';
   document.getElementById('stkCatList').innerHTML = stockCategories().map(c => `<option value="${stkEsc(c)}">`).join('');
   document.getElementById('stockItemBg').classList.add('open');
@@ -6064,7 +6067,40 @@ async function saveStockItem() {
   const db = firebase.database();
   try {
     if (id) {
+      const cur = stockData.items[id] || {};
+      const qtyRaw = document.getElementById('stkOpenQty').value;
+      const costRaw = document.getElementById('stkOpenCost').value;
+      const newQty = qtyRaw === '' ? Number(cur.qtyOnHand) || 0 : parseFloat(qtyRaw);
+      const newCost = costRaw === '' ? Number(cur.unitCost) || 0 : parseFloat(costRaw);
+      if (isNaN(newQty) || newQty < 0) { alert('Qty in hand cannot be negative.'); return; }
+      if (isNaN(newCost) || newCost < 0) { alert('Cost per unit cannot be negative.'); return; }
+      const oldCost = Number(cur.unitCost) || 0;
+      const costChanged = Math.abs(newCost - oldCost) >= 0.005;
+      if (costChanged) fields.unitCost = Math.round(newCost * 100) / 100;
       await db.ref(`stock/items/${id}`).update(fields);
+      // Qty change goes through a transaction + history entry, same as Adj
+      let delta = 0, balance = 0;
+      const res = await db.ref(`stock/items/${id}`).transaction(item => {
+        if (!item) return item;
+        const q = Number(item.qtyOnHand) || 0;
+        delta = newQty - q;
+        if (delta === 0) return;          // abort: nothing to change
+        item.qtyOnHand = newQty;
+        item.updatedAt = Date.now();
+        balance = newQty;
+        return item;
+      });
+      if ((res.committed && delta !== 0) || costChanged) {
+        const notes = [];
+        if (costChanged) notes.push(`Cost/unit ${fmtRM(oldCost)} → ${fmtRM(newCost)}`);
+        await db.ref('stock/moves').push({
+          itemId: id, pn, name, type: 'adjust', qty: res.committed ? delta : 0,
+          unitCost: costChanged ? Math.round(newCost * 100) / 100 : oldCost, date: isoToday(),
+          reason: 'Correction', ref: '', remark: ['Edited in item details', ...notes].join(' · '),
+          balanceAfter: res.committed && delta !== 0 ? balance : Number(cur.qtyOnHand) || 0,
+          by: stockWho(), at: Date.now(),
+        });
+      }
     } else {
       const openQty = parseFloat(document.getElementById('stkOpenQty').value) || 0;
       const openCost = parseFloat(document.getElementById('stkOpenCost').value) || 0;

@@ -6003,11 +6003,13 @@ function stockHistoryHtml() {
       <td>${stkEsc(m.ref || '')}</td>
       <td style="white-space:normal;min-width:120px;color:#aaa">${stkEsc(m.remark || '')}</td>
       <td style="color:#7f97b3">${stkEsc(m.by || '')}</td>
+      <td class="c">${m.type === 'adjust' && canStockEdit()
+        ? `<button class="stk-btn gray sm" onclick="deleteStockMove('${m.id}')" title="Delete this adjustment and restore the qty">🗑</button>` : ''}</td>
     </tr>`;
   }).join('');
   return `<div class="stk-wrap"><table class="stk-table">
       <thead><tr><th>Date</th><th>PN</th><th>Description</th><th class="c">Type</th><th class="r">Qty</th>
-        <th class="r">Cost / unit</th><th class="r">Balance</th><th>Reason</th><th>Reference</th><th>Remarks</th><th>By</th></tr></thead>
+        <th class="r">Cost / unit</th><th class="r">Balance</th><th>Reason</th><th>Reference</th><th>Remarks</th><th>By</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div class="stk-total"><span>${moves.length} movement(s)</span>
       <span>In: ${stkQty(inQ)} · Out: ${stkQty(outQ)}</span></div>`;
@@ -6098,6 +6100,7 @@ async function saveStockItem() {
         await db.ref('stock/moves').push({
           itemId: id, pn, name, type: 'adjust', qty: res.committed ? delta : 0,
           unitCost: costChanged ? Math.round(newCost * 100) / 100 : oldCost, date: isoToday(),
+          ...(costChanged ? { prevUnitCost: oldCost } : {}),
           reason: 'Correction', ref: '', remark: ['Edited in item details', ...notes].join(' · '),
           balanceAfter: res.committed && delta !== 0 ? balance : Number(cur.qtyOnHand) || 0,
           by: stockWho(), at: Date.now(),
@@ -6271,6 +6274,44 @@ async function saveStockMove() {
     closeStockMove();
   } catch (e) { stockErr(e); }
   btn.disabled = false;
+}
+
+// ---- Delete a mistaken adjustment ----
+// Reverses its qty on the item, removes the line, and shifts the recorded
+// balance of every later movement of that item by the same amount.
+async function deleteStockMove(mid) {
+  if (!canStockEdit()) return;
+  const m = stockData.moves[mid];
+  if (!m || m.type !== 'adjust') return;
+  const it = stockData.items[m.itemId];
+  if (!it) return;
+  const d = Number(m.qty) || 0;
+  const restoreCost = m.prevUnitCost != null;
+  const after = (Number(it.qtyOnHand) || 0) - d;
+  if (!confirm(`Delete this adjustment?\n\n${it.pn} — ${it.name}\nAdjusted ${d > 0 ? '+' : ''}${stkQty(d)} on ${fmtDate(m.date)} by ${m.by || '?'}\n\n` +
+      `Qty in hand will go from ${stkQty(it.qtyOnHand)} back to ${stkQty(after)}.` +
+      (restoreCost ? `\nCost/unit will go back to ${fmtRM(m.prevUnitCost)}.` : ''))) return;
+  if (after < 0 && !confirm(`This makes the qty in hand negative (${stkQty(after)}). Continue anyway?`)) return;
+  const db = firebase.database();
+  try {
+    const res = await db.ref(`stock/items/${m.itemId}`).transaction(item => {
+      if (!item) return item;
+      item.qtyOnHand = (Number(item.qtyOnHand) || 0) - d;
+      if (restoreCost) item.unitCost = Number(m.prevUnitCost) || 0;
+      item.updatedAt = Date.now();
+      return item;
+    });
+    if (!res.committed || !res.snapshot.exists()) throw new Error('Item no longer exists.');
+    const upd = { [`stock/moves/${mid}`]: null };
+    if (d !== 0) {
+      Object.entries(stockData.moves).forEach(([k, x]) => {
+        if (k !== mid && x.itemId === m.itemId && (x.at || 0) > (m.at || 0)) {
+          upd[`stock/moves/${k}/balanceAfter`] = (Number(x.balanceAfter) || 0) - d;
+        }
+      });
+    }
+    await db.ref().update(upd);
+  } catch (e) { stockErr(e); }
 }
 
 // ---- Export (CSV opens directly in Excel) ----

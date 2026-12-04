@@ -1575,7 +1575,7 @@ async function checkOverdueReminders() {
     if (!inv.invoiceDate || !inv.salesman) continue;
     const daysOld = Math.floor((today - new Date(inv.invoiceDate + 'T00:00:00')) / 86400000);
     if (daysOld < OVERDUE_MIN_DAYS) continue;
-    const balance = Math.max(0, totalPayable(inv) - amountPaid(inv));
+    const balance = Math.max(0, effectivePayable(inv) - amountPaid(inv));
     if (balance <= 0) continue;
     (bySm[inv.salesman] = bySm[inv.salesman] || []).push({ inv, daysOld, balance });
   }

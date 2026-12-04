@@ -1560,59 +1560,48 @@ async function markAllNotifsRead() {
   updateNotifBadge();
 }
 
+// Overdue reminders: one summary per salesman, at most once every 30 days,
+// listing all their unpaid invoices that are 30+ days old. The last-sent time
+// lives at appSettings/overdueSummary/{salesman}; a transaction on it makes sure
+// only one logged-in client sends each summary.
+const OVERDUE_MIN_DAYS = 30;
+const OVERDUE_SUMMARY_EVERY_DAYS = 30;
 async function checkOverdueReminders() {
   if (!canWrite() || !fbReady) return;
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  let changed = false;
-
+  const bySm = {};
   for (const inv of state.invoices) {
     if (computeStatus(inv) === 'paid') continue;
     if (!inv.invoiceDate || !inv.salesman) continue;
-    const chatId = salesmanChatIds[inv.salesman];
-    if (!chatId) continue;
-
-    const issued = new Date(inv.invoiceDate + 'T00:00:00');
-    const daysOld = Math.floor((today - issued) / 86400000);
-    if (daysOld < 30) continue;
-
-    // Schedule: every 14 days from day 30; switch to every 30 days after day 180
-    let triggerDay;
-    if (daysOld <= 180) {
-      triggerDay = 30 + Math.floor((daysOld - 30) / 14) * 14;
-    } else {
-      triggerDay = 180 + Math.floor((daysOld - 180) / 30) * 30;
-    }
-    const lastSentDays = (inv.overdueReminder && inv.overdueReminder.lastSentDays) || 0;
-    if (lastSentDays >= triggerDay) continue;
-
-    const tp = totalPayable(inv);
-    const paid = amountPaid(inv);
-    const balance = Math.max(0, tp - paid);
-    const statusText = paid > 0
-      ? `Partial payment — Balance: <b>${fmtRM(balance)}</b>`
-      : `No payment received`;
-    const msg =
-      `⏰ <b>Overdue Invoice Reminder</b>\n\n` +
-      `Invoice: <b>${inv.invoiceNo||'—'}</b>\n` +
-      `Customer: ${inv.customer||'—'}\n` +
-      `Amount: ${fmtRM(tp)}\n` +
-      `${statusText}\n` +
-      `Outstanding: <b>${daysOld} days</b>\n` +
-      `Invoice Date: ${fmtDate(inv.invoiceDate)}`;
-    sendTelegramMsg(chatId, msg);
-    logNotification(msg, { salesman: inv.salesman, invoiceId: inv.id });
-
-    if (!inv.overdueReminder) inv.overdueReminder = {};
-    inv.overdueReminder.lastSentDays = triggerDay;
-    inv.overdueReminder.lastSentAt = Date.now();
-    changed = true;
+    const daysOld = Math.floor((today - new Date(inv.invoiceDate + 'T00:00:00')) / 86400000);
+    if (daysOld < OVERDUE_MIN_DAYS) continue;
+    const balance = Math.max(0, totalPayable(inv) - amountPaid(inv));
+    if (balance <= 0) continue;
+    (bySm[inv.salesman] = bySm[inv.salesman] || []).push({ inv, daysOld, balance });
   }
-
-  if (changed) {
-    state.lastModified = Date.now();
-    const toSave = JSON.parse(JSON.stringify(state));
-    fbRef.set(toSave).catch(e => console.warn('overdue reminder save:', e));
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+  const everyMs = OVERDUE_SUMMARY_EVERY_DAYS * 86400000;
+  for (const [sm, list] of Object.entries(bySm)) {
+    const key = String(sm).replace(/[.#$\[\]\/]/g, '_');
+    let res;
+    try {
+      res = await firebase.database().ref(`appSettings/overdueSummary/${key}`).transaction(last =>
+        (last && Date.now() - last < everyMs) ? undefined : Date.now());
+    } catch (e) { continue; }
+    if (!res || !res.committed) continue;
+    list.sort((a, b) => b.daysOld - a.daysOld);
+    const total = list.reduce((s, x) => s + x.balance, 0);
+    const MAX_LINES = 25;
+    const lines = list.slice(0, MAX_LINES).map(x =>
+      `• <b>${x.inv.invoiceNo || '—'}</b> ${x.inv.customer || '—'} — ${fmtRM(x.balance)} (${x.daysOld}d)`);
+    if (list.length > MAX_LINES) lines.push(`…and ${list.length - MAX_LINES} more — see the app.`);
+    const msg =
+      `⏰ <b>Overdue Invoices — ${sm}</b>\n\n` +
+      `${list.length} invoice(s) unpaid for ${OVERDUE_MIN_DAYS}+ days\n` +
+      `Total outstanding: <b>${fmtRM(total)}</b>\n\n` +
+      lines.join('\n') +
+      `\n\nNext summary in ${OVERDUE_SUMMARY_EVERY_DAYS} days.`;
+    if (salesmanChatIds[sm]) sendTelegramMsg(String(salesmanChatIds[sm]), msg);
+    logNotification(msg, { salesman: sm });
   }
 }
 async function checkMonthlyBackupReminder() {
@@ -2593,11 +2582,10 @@ function saveInvoice() {
   notifyRoles(['admin'], notifMsg);
   logNotification(notifMsg, { roles: ['admin'], invoiceId: data.id });
   // Notify salesman
-  const smChatId = salesmanChatIds[data.salesman];
+  // Salesman: in-app only (Telegram turned off 2026-12-04 to reduce noise)
   const smMsg = isNew
     ? `📄 <b>New Invoice</b>\n\nInvoice: <b>${data.invoiceNo}</b>\nCustomer: ${data.customer}\nAmount: <b>${invAmt}</b>\nDate: ${fmtDate(data.invoiceDate)}`
     : `✏ <b>Invoice Updated</b>\n\nInvoice: <b>${data.invoiceNo}</b>\nCustomer: ${data.customer}\nAmount: <b>${invAmt}</b>`;
-  if (smChatId) sendTelegramMsg(smChatId, smMsg);
   logNotification(smMsg, { salesman: data.salesman, invoiceId: data.id });
 }
 function deleteInvoice(id) {
@@ -2725,8 +2713,7 @@ function addPayment() {
     (note ? `Note: ${note}\n` : '') +
     (paid >= tp ? `Status: ✅ <b>Fully Paid</b>` : `Balance: <b>${fmtRM(bal)}</b>`) +
     `\nBy: ${session.name||session.email}`;
-  const smChatId = salesmanChatIds[inv.salesman];
-  if (smChatId) sendTelegramMsg(smChatId, payMsg);
+  // Salesman: in-app only via logNotification below (Telegram turned off 2026-12-04)
   notifyRoles(['admin', 'account'], payMsg);
   logNotification(payMsg, { roles: ['admin', 'account'], salesman: inv.salesman, invoiceId: inv.id });
 }
@@ -2742,7 +2729,7 @@ function deletePayment(invId, idx) {
   persistState(); renderSummary(); renderList();
   // Notify salesman
   if (removedPay) {
-    const smChatId = salesmanChatIds[inv.salesman];
+    // Salesman: in-app only (Telegram turned off 2026-12-04)
     const delMsg =
       `🗑 <b>Payment Removed</b>\n\n` +
       `Invoice: <b>${inv.invoiceNo||'—'}</b>\n` +
@@ -2750,7 +2737,6 @@ function deletePayment(invId, idx) {
       `Removed Amount: <b>${fmtRM(removedPay.amount)}</b>\n` +
       `Payment Date: ${fmtDate(removedPay.date)}\n` +
       `By: ${session.name||session.email}`;
-    if (smChatId) sendTelegramMsg(smChatId, delMsg);
     logNotification(delMsg, { roles: ['admin', 'account'], salesman: inv.salesman, invoiceId: inv.id });
   }
 }

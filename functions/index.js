@@ -58,7 +58,8 @@ exports.scheduledBackup = onSchedule(
 //
 //  SMTP settings come from functions/.env (never committed):
 //    SMTP_HOST, SMTP_PORT, SMTP_SECURE (true for 465), SMTP_USER, SMTP_PASS,
-//    MAIL_FROM_NAME (optional), DRY_RUN_TO (optional — when set, every email
+//    MAIL_FROM_NAME (optional), CC_EXCLUDE (optional — comma-separated
+//    addresses never CCed), DRY_RUN_TO (optional — when set, every email
 //    goes ONLY to this address, for testing).
 // =====================================================================
 const OVERDUE_MIN_DAYS = 30;
@@ -131,7 +132,7 @@ exports.monthlyOverdueEmail = onSchedule(
     timeoutSeconds: 300,
   },
   async () => {
-    const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, MAIL_FROM_NAME, DRY_RUN_TO } = process.env;
+    const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, MAIL_FROM_NAME, DRY_RUN_TO, CC_EXCLUDE } = process.env;
     if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) {
       console.error('SMTP settings missing in functions/.env — no emails sent.');
       return;
@@ -177,7 +178,9 @@ exports.monthlyOverdueEmail = onSchedule(
     });
     const from = `"${MAIL_FROM_NAME || 'Hydrotech Invoice Tracker'}" <${SMTP_USER}>`;
     const monthLabel = today.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-    const ccList = [...cc];
+    // CC_EXCLUDE: comma-separated addresses never to CC
+    const ccExclude = new Set(String(CC_EXCLUDE || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean));
+    const ccList = [...cc].filter(e => !ccExclude.has(e.toLowerCase()));
 
     let sent = 0;
     for (const [sm, list] of Object.entries(bySm)) {

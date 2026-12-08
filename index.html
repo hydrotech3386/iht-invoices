@@ -415,7 +415,13 @@
   .cost-import-group-summary{margin-top:8px;background:#0a1628;border:1px solid #1a3a6a;border-radius:6px;padding:8px 10px;font-size:12px;color:#e0e0e0}
   .cost-import-nodate{flex:1 1 200px;align-self:center;font-size:11px;color:#f39c12;line-height:1.35;padding-bottom:2px}
   .cost-import-date-inherited{color:#8aa0b8;font-style:italic}
-  #costImportAddBtn:disabled{opacity:.45;cursor:default}
+  #costImportAddBtn:disabled,#costSaveBtn:disabled{opacity:.45;cursor:default}
+  .split-cost-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+  .split-cost-table th{text-align:left;color:#7f97b3;font-weight:600;font-size:11px;padding:4px 6px;border-bottom:1px solid #1a3a6a}
+  .split-cost-table td{padding:4px 6px;border-bottom:1px solid #0f3460;color:#e0e0e0;vertical-align:top}
+  .split-cost-table .num{text-align:right;white-space:nowrap}
+  .split-cost-error{color:#ffb4c0;background:#2a1018;border:1px solid #e94560;border-radius:6px;padding:8px 10px;font-size:12px;margin-top:8px}
+  .split-cost-ok{color:#5dfc8d;font-size:12px;font-weight:700;margin-top:6px}
   .cost-import-match{color:#5dfc8d}
   .cost-import-mismatch{color:#f39c12}
   .ci-check{width:28px;text-align:center}
@@ -998,6 +1004,20 @@
     <div class="cost-total-row">
       <span>Total Cost</span>
       <strong id="costModalTotal">RM 0.00</strong>
+    </div>
+    <div id="splitCostBox" style="margin:4px 0 12px">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:#ccc">
+        <input type="checkbox" id="splitCostEnabled" onchange="toggleSplitCost()" style="width:15px;height:15px;cursor:pointer">
+        Split across invoices
+      </label>
+      <div id="splitCostSection" style="display:none;margin-top:8px">
+        <div style="font-size:11px;color:#7f97b3;margin-bottom:6px">Only lines you add in this save are split, in proportion to each invoice's amount. This invoice stays in the split. Existing cost lines are left as they are.</div>
+        <input type="text" id="splitCostSearch" placeholder="Search invoice no., customer or PO…" oninput="renderSplitCostPicker()"
+          style="width:100%;background:#0a1628;border:1px solid #1a3a6a;border-radius:5px;color:#e0e0e0;padding:6px 10px;font-size:12px;outline:none;box-sizing:border-box;margin-bottom:6px">
+        <div id="splitCostList" style="max-height:160px;overflow-y:auto;border:1px solid #1a3a6a;border-radius:6px;padding:4px"></div>
+        <div id="splitCostError" class="split-cost-error" style="display:none"></div>
+        <div id="splitCostPreview"></div>
+      </div>
     </div>
     <div id="commShareSection">
       <div class="section-divider" style="margin-top:14px">Commission Sharing</div>
@@ -2918,8 +2938,15 @@ function openCostModal(id) {
   let items = inv.costItems && inv.costItems.length > 0
     ? inv.costItems
     : (inv.cost > 0 ? [{desc: '', amount: inv.cost}] : []);
-  items.forEach(item => _addCostItemRow(item.desc || '', item.amount || 0, item.tripId || ''));
+  items.forEach(item => _addCostItemRow(item.desc || '', item.amount || 0, item.tripId || '', true));
   if (!items.length) _addCostItemRow('', 0, '');
+  const splitBox = document.getElementById('splitCostEnabled');
+  if (splitBox) {
+    splitBox.checked = false;
+    document.getElementById('splitCostSection').style.display = 'none';
+    document.getElementById('costSaveBtn').disabled = false;
+    splitCostSelected = null;
+  }
   _updateCostTotal();
   populateVehicleDropdowns();
   initTransportCalc(inv.customer);
@@ -2928,11 +2955,12 @@ function openCostModal(id) {
   document.getElementById('costModalBg').classList.add('open');
   setTimeout(() => { const f = list.querySelector('.cost-item-desc'); if (f) f.focus(); }, 100);
 }
-function _addCostItemRow(desc, amount, tripId) {
+function _addCostItemRow(desc, amount, tripId, existing) {
   const list = document.getElementById('costItemsList');
   const row = document.createElement('div');
   row.className = 'cost-item-row';
   if (tripId) row.dataset.tripId = tripId;
+  if (existing) row.dataset.existing = '1';
   const safeDesc = String(desc).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const isShared = tripId ? true : false;
   row.innerHTML = `<input type="text" class="cost-item-desc" placeholder="Description" value="${safeDesc}">` +
@@ -2978,6 +3006,8 @@ function _updateCostTotal() {
     if (!isNaN(v)) total += v;
   });
   document.getElementById('costModalTotal').textContent = fmtRM(total);
+  const splitOn = document.getElementById('splitCostEnabled');
+  if (splitOn && splitOn.checked) renderSplitCostPreview();
 }
 
 // ---- Import cost items (Excel / CSV / PDF) ----
@@ -3989,6 +4019,14 @@ function parseCostPdfItems(text) {
 function closeCostModal() {
   if (document.getElementById('costImportBg') && document.getElementById('costImportBg').classList.contains('open')) closeCostImport();
   document.getElementById('costModalBg').classList.remove('open');
+  const splitBox = document.getElementById('splitCostEnabled');
+  if (splitBox) {
+    splitBox.checked = false;
+    document.getElementById('splitCostSection').style.display = 'none';
+    const saveBtn = document.getElementById('costSaveBtn');
+    if (saveBtn) saveBtn.disabled = false;
+  }
+  splitCostSelected = null;
   document.getElementById('tripEnabled').checked = false;
   document.getElementById('tripSection').style.display = 'none';
   document.getElementById('fTripTotalKm').value = '';
@@ -5690,9 +5728,256 @@ function openCostView(id) {
   document.getElementById('costViewTotal').textContent = fmtRM(totalCost(inv));
   document.getElementById('costViewBg').classList.add('open');
 }
+// ---- Split new cost lines across invoices by invoice amount ----
+// The invoice form stores one amount, labelled "Total Amount", on inv.amount.
+// sst is written as 0 on save and is only added by totalPayable when an older
+// record still has tax. There is no separate pre-tax subtotal, so the split
+// uses inv.amount.
+let splitCostSelected = null;
+
+function moneyCents(n) {
+  const x = Number(n);
+  if (!isFinite(x)) return 0;
+  return Math.round(x * 100 + (x >= 0 ? 1e-8 : -1e-8));
+}
+function normSplitPo(s) { return String(s || '').trim().toLowerCase(); }
+function normSplitCust(s) { return String(s || '').trim().toLowerCase(); }
+function fmtSharePct(part, total) {
+  if (!total) return '0%';
+  const p = Math.round(part / total * 10000) / 100;
+  return p.toFixed(2).replace(/0+$/, '').replace(/\.$/, '') + '%';
+}
+function costModalNewLines() {
+  const lines = [];
+  document.querySelectorAll('#costItemsList .cost-item-row').forEach(row => {
+    if (row.dataset.existing === '1') return;
+    const desc = row.querySelector('.cost-item-desc').value.trim();
+    const amt = parseFloat(String(row.querySelector('.cost-item-amt').value).replace(/,/g, ''));
+    if (!isNaN(amt) && amt > 0) lines.push({ desc, amount: moneyCents(amt) / 100 });
+  });
+  return lines;
+}
+function toggleSplitCost() {
+  const on = document.getElementById('splitCostEnabled').checked;
+  document.getElementById('splitCostSection').style.display = on ? 'block' : 'none';
+  const saveBtn = document.getElementById('costSaveBtn');
+  if (!on) {
+    if (saveBtn) saveBtn.disabled = false;
+    document.getElementById('splitCostError').style.display = 'none';
+    return;
+  }
+  const cur = state.invoices.find(i => i.id === costModalId);
+  const po = normSplitPo(cur && cur.projectRef);
+  splitCostSelected = new Set([costModalId]);
+  if (po) {
+    state.invoices.forEach(inv => {
+      if (normSplitPo(inv.projectRef) === po) splitCostSelected.add(inv.id);
+    });
+  }
+  const search = document.getElementById('splitCostSearch');
+  if (search) search.value = '';
+  renderSplitCostPicker();
+}
+function splitInvoiceOrder() {
+  const cur = state.invoices.find(i => i.id === costModalId);
+  const rest = [];
+  (splitCostSelected || new Set()).forEach(id => {
+    if (id === costModalId) return;
+    const inv = state.invoices.find(i => i.id === id);
+    if (inv) rest.push(inv);
+  });
+  rest.sort((a, b) => String(a.invoiceNo || '').localeCompare(String(b.invoiceNo || '')));
+  return cur ? [cur].concat(rest) : rest;
+}
+function renderSplitCostPicker() {
+  const list = document.getElementById('splitCostList');
+  if (!list || !splitCostSelected) return;
+  const cur = state.invoices.find(i => i.id === costModalId);
+  const q = (document.getElementById('splitCostSearch').value || '').trim().toLowerCase();
+  const cust = normSplitCust(cur && cur.customer);
+  const rows = state.invoices.filter(inv => {
+    if (inv.id === costModalId) return true;
+    const hay = [inv.invoiceNo, inv.customer, inv.projectRef].join(' ').toLowerCase();
+    if (q) return hay.indexOf(q) >= 0;
+    return normSplitCust(inv.customer) === cust || splitCostSelected.has(inv.id);
+  });
+  rows.sort((a, b) => {
+    if (a.id === costModalId) return -1;
+    if (b.id === costModalId) return 1;
+    const as = normSplitCust(a.customer) === cust ? 0 : 1;
+    const bs = normSplitCust(b.customer) === cust ? 0 : 1;
+    if (as !== bs) return as - bs;
+    return String(a.invoiceNo || '').localeCompare(String(b.invoiceNo || ''));
+  });
+  list.innerHTML = '';
+  if (!rows.length) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'color:#7f97b3;font-size:12px;padding:6px';
+    empty.textContent = 'No invoices match.';
+    list.appendChild(empty);
+  }
+  rows.forEach(inv => {
+    const label = document.createElement('label');
+    label.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #0f1e35;font-size:12px;cursor:pointer';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = splitCostSelected.has(inv.id);
+    cb.disabled = inv.id === costModalId;
+    cb.style.cssText = 'flex-shrink:0;cursor:pointer';
+    cb.addEventListener('change', () => {
+      if (inv.id === costModalId) return;
+      if (cb.checked) splitCostSelected.add(inv.id);
+      else splitCostSelected.delete(inv.id);
+      renderSplitCostPreview();
+    });
+    const no = document.createElement('span');
+    no.style.cssText = 'color:#4fc3f7;min-width:70px;flex-shrink:0';
+    no.textContent = (inv.invoiceNo || '—') + (inv.id === costModalId ? ' (this)' : '');
+    const name = document.createElement('span');
+    name.style.cssText = 'color:#e0e0e0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    name.textContent = inv.customer || '—';
+    const po = document.createElement('span');
+    po.style.cssText = 'color:#7f97b3;font-size:11px;flex-shrink:0';
+    po.textContent = inv.projectRef || '';
+    label.appendChild(cb);
+    label.appendChild(no);
+    label.appendChild(name);
+    label.appendChild(po);
+    list.appendChild(label);
+  });
+  renderSplitCostPreview();
+}
+function splitCostProblem(invoices, lines) {
+  if (!lines.length) return 'Add at least one cost line to split. Lines already on this invoice are not split.';
+  const bad = invoices.filter(inv => moneyCents(inv.amount) <= 0);
+  if (!bad.length) return '';
+  const names = bad.map(inv => inv.invoiceNo || 'an invoice').join(', ');
+  return names + (bad.length === 1 ? ' has' : ' have') + ' no invoice amount. Every selected invoice needs an amount greater than zero.';
+}
+function computeCostSplit(lines, invoices) {
+  const values = invoices.map(inv => moneyCents(inv.amount));
+  const totalVal = values.reduce((s, v) => s + v, 0);
+  const perInv = invoices.map(() => 0);
+  const lineShares = lines.map(line => {
+    const amountCents = moneyCents(line.amount);
+    const cents = values.map(v => Math.round(amountCents * v / totalVal));
+    let diff = amountCents - cents.reduce((s, c) => s + c, 0);
+    let best = 0;
+    for (let i = 1; i < cents.length; i++) {
+      if (cents[i] > cents[best] || (cents[i] === cents[best] && values[i] > values[best])) best = i;
+    }
+    cents[best] += diff;
+    cents.forEach((c, i) => { perInv[i] += c; });
+    return cents;
+  });
+  return {
+    values, totalVal, perInv, lineShares,
+    original: lines.reduce((s, line) => s + moneyCents(line.amount), 0),
+    grand: perInv.reduce((s, c) => s + c, 0)
+  };
+}
+function renderSplitCostPreview() {
+  const box = document.getElementById('splitCostPreview');
+  const errEl = document.getElementById('splitCostError');
+  const saveBtn = document.getElementById('costSaveBtn');
+  if (!box || !document.getElementById('splitCostEnabled').checked) return;
+  const lines = costModalNewLines();
+  const invoices = splitInvoiceOrder();
+  const problem = splitCostProblem(invoices, lines);
+  if (problem) {
+    errEl.style.display = 'block';
+    errEl.textContent = problem;
+    box.innerHTML = '';
+    if (saveBtn) saveBtn.disabled = true;
+    return;
+  }
+  const plan = computeCostSplit(lines, invoices);
+  if (plan.original !== plan.grand) {
+    errEl.style.display = 'block';
+    errEl.textContent = 'The split does not add up to the cost lines. Save is disabled.';
+    box.innerHTML = '';
+    if (saveBtn) saveBtn.disabled = true;
+    return;
+  }
+  errEl.style.display = 'none';
+  errEl.textContent = '';
+  if (saveBtn) saveBtn.disabled = false;
+  box.innerHTML = '';
+  const table = document.createElement('table');
+  table.className = 'split-cost-table';
+  table.id = 'splitCostTable';
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  ['Invoice no.', 'Customer', 'Invoice value', 'Share', 'Allocated cost'].forEach((label, i) => {
+    const th = document.createElement('th');
+    th.textContent = label;
+    if (i >= 2) th.className = 'num';
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr);
+  table.appendChild(thead);
+  const tb = document.createElement('tbody');
+  invoices.forEach((inv, i) => {
+    const tr = document.createElement('tr');
+    const cells = [
+      inv.invoiceNo || '—',
+      inv.customer || '—',
+      fmtRM(plan.values[i] / 100),
+      fmtSharePct(plan.values[i], plan.totalVal),
+      fmtRM(plan.perInv[i] / 100)
+    ];
+    cells.forEach((text, ci) => {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (ci >= 2) td.className = 'num';
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  });
+  table.appendChild(tb);
+  box.appendChild(table);
+  const grand = document.createElement('div');
+  grand.className = 'split-cost-ok';
+  grand.id = 'splitCostGrand';
+  grand.textContent = 'Grand total ' + fmtRM(plan.grand / 100) + ' — matches the cost lines exactly.';
+  box.appendChild(grand);
+}
+function costItemsWithoutBlanks(items) {
+  return (Array.isArray(items) ? items : []).filter(it => {
+    const desc = String(it && it.desc || '').trim();
+    return !!(desc || moneyCents(it && it.amount) !== 0);
+  }).map(it => Object.assign({}, it));
+}
+function commitSplitCosts() {
+  const lines = costModalNewLines();
+  const invoices = splitInvoiceOrder();
+  const problem = splitCostProblem(invoices, lines);
+  if (problem) { renderSplitCostPreview(); return false; }
+  const plan = computeCostSplit(lines, invoices);
+  if (plan.original !== plan.grand) { renderSplitCostPreview(); return false; }
+  const pcts = invoices.map((inv, i) => fmtSharePct(plan.values[i], plan.totalVal));
+  invoices.forEach((inv, i) => {
+    const items = costItemsWithoutBlanks(inv.costItems);
+    lines.forEach((line, li) => {
+      const cents = plan.lineShares[li][i];
+      if (cents <= 0) return;
+      items.push({
+        desc: line.desc + ' (split ' + pcts[i] + ' of ' + fmtRM(line.amount) + ')',
+        amount: cents / 100
+      });
+    });
+    inv.costItems = items;
+    inv.cost = Math.round(items.reduce((s, it) => s + (Number(it.amount) || 0), 0) * 100) / 100;
+    inv.updatedAt = Date.now();
+  });
+  return true;
+}
+
 function saveCostModal() {
   const inv = state.invoices.find(i => i.id === costModalId);
   if (!inv) return;
+  const splitOn = !!(document.getElementById('splitCostEnabled') && document.getElementById('splitCostEnabled').checked);
+  if (splitOn && !commitSplitCosts()) return;
   const items = [];
   document.querySelectorAll('#costItemsList .cost-item-row').forEach(row => {
     const desc = row.querySelector('.cost-item-desc').value.trim();
@@ -5705,7 +5990,7 @@ function saveCostModal() {
   });
 
   // Delivery trip: calculate share and apply to other invoices
-  const tripEnabled = document.getElementById('tripEnabled').checked;
+  const tripEnabled = !splitOn && document.getElementById('tripEnabled').checked;
   if (tripEnabled) {
     const checkedBoxes = document.querySelectorAll('.trip-inv-cb:checked');
     const tripInvIds = Array.from(checkedBoxes).map(cb => cb.dataset.id).filter(id => id !== costModalId);
@@ -5743,8 +6028,10 @@ function saveCostModal() {
   inv.handling = currentHandling.filter(h => h.cat && h.qty > 0);
   if (currentSiteLoc && typeof currentSiteLoc.lat === 'number') inv.siteLocation = currentSiteLoc;
 
-  inv.costItems = items;
-  inv.cost = items.reduce((s, i) => s + i.amount, 0);
+  if (!splitOn) {
+    inv.costItems = items;
+    inv.cost = items.reduce((s, i) => s + i.amount, 0);
+  }
   inv.updatedAt = Date.now();
   persistState(); renderList();
   closeCostModal();

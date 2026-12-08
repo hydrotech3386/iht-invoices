@@ -1,0 +1,11 @@
+# Company invoice/sales dumps and local debug logs.
+# This repo is public and GitHub Pages serves main from the root.
+Backup/
+Data*/
+*_import*.json
+*.log
+firebase-debug.log
+
+# Invoice dumps in the same category that the patterns above do not match.
+*_combined.json
+iht_test_data_*.json

@@ -1138,11 +1138,13 @@
     <div id="costImportTools" style="display:none">
       <div id="costImportDateTools" class="cost-import-tools" style="display:none">
         <label class="ci-field">From
-          <input type="date" id="costImportFrom" onchange="applyCostImportDateFilter()">
+          <input type="date" id="costImportFrom">
         </label>
         <label class="ci-field">To
-          <input type="date" id="costImportTo" onchange="applyCostImportDateFilter()">
+          <input type="date" id="costImportTo">
         </label>
+        <button type="button" id="costImportApply" onclick="applyCostImportDateFilter()">Apply</button>
+        <button type="button" id="costImportClear" onclick="clearCostImportDateFilter()">Clear</button>
         <span id="costImportNoDate" class="cost-import-nodate" style="display:none"></span>
       </div>
       <div class="cost-import-tools">
@@ -3019,7 +3021,7 @@ function openCostImportShell(fileName) {
   costImport = {
     fileName, kind: '', items: [], notes: [], sheetTotal: null, layout: '',
     sheetName: '', sheetNames: [], matches: [], matchHint: '', grid: null,
-    detected: null, ambiguous: false, forceCols: false
+    detected: null, ambiguous: false, forceCols: false, dateFilterOn: false
   };
   const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text || ''; };
   set('costImportFileName', fileName);
@@ -3450,6 +3452,7 @@ function showCostSheet(name) {
   const group = document.getElementById('costImportGroup');
   if (from) from.value = '';
   if (to) to.value = '';
+  costImport.dateFilterOn = false;
   if (group) group.checked = false;
   renderCostImport();
 }
@@ -3461,6 +3464,7 @@ function onCostImportSheetChange() {
     costImport.items = [];
     costImport.notes = [];
     costImport.multiInvoice = false;
+    costImport.dateFilterOn = false;
     costImport.sheetTotal = null;
     costImport.layout = '';
     renderCostImport();
@@ -3626,9 +3630,7 @@ function assignInheritedDates(items) {
   });
 }
 function costImportFilterActive() {
-  const from = document.getElementById('costImportFrom');
-  const to = document.getElementById('costImportTo');
-  return !!((from && from.value) || (to && to.value));
+  return !!(costImport && costImport.dateFilterOn);
 }
 function renderCostImportNoDate() {
   const el = document.getElementById('costImportNoDate');
@@ -3834,17 +3836,32 @@ function applyCostImportDateFilter() {
   const toEl = document.getElementById('costImportTo');
   const from = fromEl ? fromEl.value : '';
   const to = toEl ? toEl.value : '';
+  if (!from && !to) {
+    costImport.dateFilterOn = false;
+    renderCostImportNoDate();
+    return;
+  }
+  costImport.dateFilterOn = true;
   renderCostImportNoDate();
-  if (!from && !to) return;
   costImport.items.forEach((it, i) => {
+    const priced = it.amount != null && it.amount > 0;
     const when = it.date || it.inheritedDate || '';
-    if (!when) return;
+    if (!priced || !when) return;
     const inside = (!from || when >= from) && (!to || when <= to);
     it.checked = inside;
     const cb = document.querySelector('#costImportBody .cost-import-row[data-idx="' + i + '"] .cost-import-cb');
     if (cb) cb.checked = inside;
   });
   updateCostImportTotal();
+}
+function clearCostImportDateFilter() {
+  if (!costImport) return;
+  const fromEl = document.getElementById('costImportFrom');
+  const toEl = document.getElementById('costImportTo');
+  if (fromEl) fromEl.value = '';
+  if (toEl) toEl.value = '';
+  costImport.dateFilterOn = false;
+  renderCostImportNoDate();
 }
 function setCostImportChecks(on) {
   if (!costImport) return;

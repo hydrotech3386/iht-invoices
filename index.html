@@ -413,6 +413,8 @@
   .cost-import-noprice{display:block;font-size:10px;color:#f39c12;text-align:right;margin-top:2px}
   .cost-import-note-line{font-size:12px;color:#8aa0b8;padding:2px 0}
   .cost-import-group-summary{margin-top:8px;background:#0a1628;border:1px solid #1a3a6a;border-radius:6px;padding:8px 10px;font-size:12px;color:#e0e0e0}
+  .cost-import-nodate{flex:1 1 200px;align-self:center;font-size:11px;color:#f39c12;line-height:1.35;padding-bottom:2px}
+  #costImportAddBtn:disabled{opacity:.45;cursor:default}
   .cost-import-match{color:#5dfc8d}
   .cost-import-mismatch{color:#f39c12}
   .ci-check{width:28px;text-align:center}
@@ -1140,6 +1142,7 @@
         <label class="ci-field">To
           <input type="date" id="costImportTo" onchange="applyCostImportDateFilter()">
         </label>
+        <span id="costImportNoDate" class="cost-import-nodate" style="display:none"></span>
       </div>
       <div class="cost-import-tools">
         <button type="button" onclick="setCostImportChecks(true)">Select all</button>
@@ -3434,6 +3437,8 @@ function showCostSheet(name) {
   costImport.layout = parsed.layout;
   costImport.items = parsed.items;
   costImport.notes = parsed.notes || [];
+  costImport.multiInvoice = parsed.layout === 'project' && costImportInvoiceNotes(costImport.notes).length > 1;
+  if (costImport.multiInvoice) costImport.items.forEach(it => { it.checked = false; });
   costImport.sheetTotal = parsed.sheetTotal == null ? null : parsed.sheetTotal;
   costImport.detected = parsed.detected;
   costImport.ambiguous = !!parsed.ambiguous;
@@ -3453,6 +3458,7 @@ function onCostImportSheetChange() {
     costImport.sheetName = '';
     costImport.items = [];
     costImport.notes = [];
+    costImport.multiInvoice = false;
     costImport.sheetTotal = null;
     costImport.layout = '';
     renderCostImport();
@@ -3523,6 +3529,7 @@ function onCostImportColsChange() {
   costImport.layout = 'generic';
   costImport.items = extractGenericItems(costImport.grid || [], det);
   costImport.notes = [];
+  costImport.multiInvoice = false;
   costImport.sheetTotal = null;
   costImport.ambiguous = false;
   costImport.forceCols = true;
@@ -3561,6 +3568,8 @@ function renderCostImport() {
   const hint = document.getElementById('costImportHint');
   if (!costImport.sheetName && costImport.kind === 'sheet' && names.length > 1) {
     hint.textContent = 'Pick a sheet. Importing a whole project sheet into one invoice can overstate the cost when the sheet lists more than one invoice.';
+  } else if (project && costImport.multiInvoice) {
+    hint.textContent = 'This sheet covers several invoices - tick the lines for this invoice or use the date filter.';
   } else if (project) {
     hint.textContent = 'Tick the lines that belong on this invoice. Blank supplier lines such as SST are kept. By supplier is off, so each ticked line is added on its own.';
   } else if (costImport.kind === 'pdf') {
@@ -3599,7 +3608,21 @@ function renderCostImport() {
     costImport.items.forEach((it, i) => body.appendChild(costImportRowEl(it, i)));
   }
   renderCostImportNotes();
+  renderCostImportNoDate();
   updateCostImportTotal();
+}
+function costImportInvoiceNotes(notes) {
+  return (notes || []).filter(n => /Invoice/i.test(String(n)));
+}
+function renderCostImportNoDate() {
+  const el = document.getElementById('costImportNoDate');
+  if (!el) return;
+  const n = (costImport && costImport.layout === 'project' ? costImport.items : []).filter(it => !it.date).length;
+  if (!n) { el.style.display = 'none'; el.textContent = ''; return; }
+  el.style.display = 'block';
+  el.textContent = n === 1
+    ? '1 line has no date - check it manually'
+    : (n + ' lines have no date - check them manually');
 }
 function costImportRowEl(it, i) {
   const tr = document.createElement('tr');
@@ -3784,10 +3807,12 @@ function applyCostImportDateFilter() {
   const from = document.getElementById('costImportFrom').value;
   const to = document.getElementById('costImportTo').value;
   const active = !!(from || to);
+  const multi = !!costImport.multiInvoice;
   costImport.items.forEach((it, i) => {
     let on;
-    if (!active) on = it.amount != null && it.amount > 0;
-    else on = !!(it.date && (!from || it.date >= from) && (!to || it.date <= to));
+    if (!active) on = multi ? false : (it.amount != null && it.amount > 0);
+    else if (!it.date) on = !!it.checked;
+    else on = (!from || it.date >= from) && (!to || it.date <= to);
     it.checked = on;
     const cb = document.querySelector('#costImportBody .cost-import-row[data-idx="' + i + '"] .cost-import-cb');
     if (cb) cb.checked = on;
@@ -3806,10 +3831,19 @@ function setCostImportChecks(on) {
 function toggleCostImportAll(master) {
   setCostImportChecks(master.checked);
 }
+function costItemRowBlank(row) {
+  const desc = (row.querySelector('.cost-item-desc').value || '').trim();
+  const raw = String(row.querySelector('.cost-item-amt').value || '').replace(/,/g, '').trim();
+  const amt = parseFloat(raw);
+  const hasAmt = raw !== '' && !isNaN(amt) && amt !== 0;
+  return !desc && !hasAmt;
+}
 function confirmCostImport() {
   if (!canEditCost() || !costImport) return;
   const rows = costImportRowsToAdd();
   if (!rows.length) return;
+  const existing = Array.from(document.querySelectorAll('#costItemsList .cost-item-row'));
+  if (existing.length && existing.every(costItemRowBlank)) existing.forEach(row => row.remove());
   rows.forEach(it => _addCostItemRow(it.description, it.amount));
   _updateCostTotal();
   closeCostImport();

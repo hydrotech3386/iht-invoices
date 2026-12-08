@@ -414,6 +414,7 @@
   .cost-import-note-line{font-size:12px;color:#8aa0b8;padding:2px 0}
   .cost-import-group-summary{margin-top:8px;background:#0a1628;border:1px solid #1a3a6a;border-radius:6px;padding:8px 10px;font-size:12px;color:#e0e0e0}
   .cost-import-nodate{flex:1 1 200px;align-self:center;font-size:11px;color:#f39c12;line-height:1.35;padding-bottom:2px}
+  .cost-import-date-inherited{color:#8aa0b8;font-style:italic}
   #costImportAddBtn:disabled{opacity:.45;cursor:default}
   .cost-import-match{color:#5dfc8d}
   .cost-import-mismatch{color:#f39c12}
@@ -3213,6 +3214,7 @@ function parseProjectSheet(grid) {
       checked: priced
     });
   }
+  assignInheritedDates(items);
   return {
     layout: 'project', items, notes, sheetTotal,
     detected: { headerRow: header.headerRow, descCol: cols.desc, amtCol: cols.cost, qtyCol: -1, priceCol: -1, mode: 'amount', ambiguous: false, colCount: grid.reduce((m, row) => Math.max(m, row.length), 0) },
@@ -3614,10 +3616,27 @@ function renderCostImport() {
 function costImportInvoiceNotes(notes) {
   return (notes || []).filter(n => /Invoice/i.test(String(n)));
 }
+function assignInheritedDates(items) {
+  let last = '';
+  items.forEach(it => {
+    if (it.date) {
+      it.inheritedDate = '';
+      last = it.date;
+    } else it.inheritedDate = last || '';
+  });
+}
+function costImportFilterActive() {
+  const from = document.getElementById('costImportFrom');
+  const to = document.getElementById('costImportTo');
+  return !!((from && from.value) || (to && to.value));
+}
 function renderCostImportNoDate() {
   const el = document.getElementById('costImportNoDate');
   if (!el) return;
-  const n = (costImport && costImport.layout === 'project' ? costImport.items : []).filter(it => !it.date).length;
+  const active = costImport && costImport.layout === 'project' && costImportFilterActive();
+  const n = active
+    ? costImport.items.filter(it => it.amount > 0 && !it.date && !it.inheritedDate).length
+    : 0;
   if (!n) { el.style.display = 'none'; el.textContent = ''; return; }
   el.style.display = 'block';
   el.textContent = n === 1
@@ -3664,7 +3683,14 @@ function costImportRowEl(it, i) {
   tdA.appendChild(amt);
   tdA.appendChild(badge);
   tr.appendChild(tdC);
-  tr.appendChild(meta(it.date ? fmtDate(it.date) : '', true));
+  const tdDate = document.createElement('td');
+  tdDate.className = 'ci-extra';
+  if (it.date) tdDate.textContent = fmtDate(it.date);
+  else if (it.inheritedDate) {
+    tdDate.textContent = fmtDate(it.inheritedDate);
+    tdDate.classList.add('cost-import-date-inherited');
+  }
+  tr.appendChild(tdDate);
   tr.appendChild(meta(it.po, true));
   tr.appendChild(meta(it.supplier, true));
   tr.appendChild(tdD);
@@ -3804,18 +3830,19 @@ function updateCostImportTotal() {
 }
 function applyCostImportDateFilter() {
   if (!costImport) return;
-  const from = document.getElementById('costImportFrom').value;
-  const to = document.getElementById('costImportTo').value;
-  const active = !!(from || to);
-  const multi = !!costImport.multiInvoice;
+  const fromEl = document.getElementById('costImportFrom');
+  const toEl = document.getElementById('costImportTo');
+  const from = fromEl ? fromEl.value : '';
+  const to = toEl ? toEl.value : '';
+  renderCostImportNoDate();
+  if (!from && !to) return;
   costImport.items.forEach((it, i) => {
-    let on;
-    if (!active) on = multi ? false : (it.amount != null && it.amount > 0);
-    else if (!it.date) on = !!it.checked;
-    else on = (!from || it.date >= from) && (!to || it.date <= to);
-    it.checked = on;
+    const when = it.date || it.inheritedDate || '';
+    if (!when) return;
+    const inside = (!from || when >= from) && (!to || when <= to);
+    it.checked = inside;
     const cb = document.querySelector('#costImportBody .cost-import-row[data-idx="' + i + '"] .cost-import-cb');
-    if (cb) cb.checked = on;
+    if (cb) cb.checked = inside;
   });
   updateCostImportTotal();
 }
@@ -3842,8 +3869,9 @@ function confirmCostImport() {
   if (!canEditCost() || !costImport) return;
   const rows = costImportRowsToAdd();
   if (!rows.length) return;
-  const existing = Array.from(document.querySelectorAll('#costItemsList .cost-item-row'));
-  if (existing.length && existing.every(costItemRowBlank)) existing.forEach(row => row.remove());
+  document.querySelectorAll('#costItemsList .cost-item-row').forEach(row => {
+    if (costItemRowBlank(row)) row.remove();
+  });
   rows.forEach(it => _addCostItemRow(it.description, it.amount));
   _updateCostTotal();
   closeCostImport();

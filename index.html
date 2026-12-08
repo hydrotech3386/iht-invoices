@@ -387,6 +387,35 @@
   .btn-rm-cost-item{background:none;border:none;color:#c0392b;cursor:pointer;font-size:16px;padding:0 4px;line-height:1;flex-shrink:0}
   .btn-add-cost-item{background:#1a3a6a;border:none;color:#7fb3f5;border-radius:5px;padding:7px 14px;font-size:12px;cursor:pointer;margin-bottom:12px;width:100%;text-align:left}
   .btn-add-cost-item:hover{background:#1e4a8a}
+  .cost-item-actions{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+  .cost-item-actions .btn-add-cost-item{flex:1 1 140px;width:auto;margin-bottom:0;text-align:center}
+  .cost-import-note{font-size:12px;color:#7f97b3;margin:0 0 8px;line-height:1.45}
+  .cost-import-error{background:#2a1018;border:1px solid #e94560;color:#ffb4c0;border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:10px}
+  .cost-import-status{font-size:13px;color:#f39c12;margin-bottom:8px}
+  .cost-import-controls{display:flex;gap:8px;align-items:flex-end;margin-bottom:8px;flex-wrap:wrap}
+  .cost-import-controls label,.cost-import-tools label.ci-field{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#aaa;flex:1;min-width:110px}
+  .cost-import-controls select,.cost-import-tools input[type=date]{background:#0a1628;border:1px solid #1a3a6a;border-radius:5px;color:#e0e0e0;padding:6px 8px;font-size:12px;width:100%}
+  .cost-import-tools{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:8px}
+  .cost-import-tools button{background:#1a3a6a;border:none;color:#7fb3f5;border-radius:5px;padding:7px 10px;font-size:12px;cursor:pointer}
+  .cost-import-tools button:hover{background:#1e4a8a}
+  .cost-import-group{display:flex;align-items:center;gap:6px;font-size:12px;color:#e0e0e0;padding:0 0 2px;min-width:auto;flex:0;white-space:nowrap}
+  .cost-import-group input{width:15px;height:15px}
+  .cost-import-link{background:none;border:none;color:#4fc3f7;font-size:11px;cursor:pointer;padding:0 0 8px;text-decoration:underline}
+  .cost-import-table-wrap{max-height:42vh;overflow:auto;border:1px solid #1a3a6a;border-radius:6px;-webkit-overflow-scrolling:touch}
+  .cost-import-table{width:100%;border-collapse:collapse;min-width:680px}
+  .cost-import-table.generic{min-width:0}
+  .cost-import-table th{position:sticky;top:0;background:#16213e;font-size:11px;color:#7f97b3;text-align:left;padding:6px;border-bottom:1px solid #1a3a6a;z-index:1}
+  .cost-import-table td{padding:4px 6px;vertical-align:middle;border-bottom:1px solid #0f3460;font-size:12px;color:#d0d8e6}
+  .cost-import-table.generic .ci-extra{display:none}
+  .cost-import-desc,.cost-import-amt{background:#0a1628;border:1px solid #333;color:#fff;border-radius:4px;padding:6px 8px;font-size:13px;width:100%;box-sizing:border-box}
+  .cost-import-desc:focus,.cost-import-amt:focus{outline:none;border-color:#f39c12}
+  .cost-import-amt{text-align:right}
+  .cost-import-noprice{display:block;font-size:10px;color:#f39c12;text-align:right;margin-top:2px}
+  .cost-import-note-line{font-size:12px;color:#8aa0b8;padding:2px 0}
+  .cost-import-group-summary{margin-top:8px;background:#0a1628;border:1px solid #1a3a6a;border-radius:6px;padding:8px 10px;font-size:12px;color:#e0e0e0}
+  .cost-import-match{color:#5dfc8d}
+  .cost-import-mismatch{color:#f39c12}
+  .ci-check{width:28px;text-align:center}
   .cost-total-row{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-top:1px solid #1a3a6a;margin-bottom:4px;font-size:14px;color:#e0e0e0}
   .adj-info-box{background:#0a1628;border:1px solid #0f3460;border-radius:6px;padding:10px 12px;margin-bottom:12px;font-size:12px}
   .adj-info-row{display:flex;gap:12px;margin-bottom:5px;align-items:flex-start}
@@ -516,6 +545,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </head>
 <body>
 
@@ -957,7 +987,11 @@
     <h2>$ Input Cost</h2>
     <div class="adj-info-box" id="costModalInfo"></div>
     <div id="costItemsList"></div>
-    <button class="btn-add-cost-item" onclick="addCostItem()">+ Add Item</button>
+    <div class="cost-item-actions">
+      <button type="button" class="btn-add-cost-item" onclick="addCostItem()">+ Add Item</button>
+      <button type="button" class="btn-add-cost-item" onclick="openCostImportPicker()">Import from file</button>
+    </div>
+    <input type="file" id="costImportFile" accept=".xlsx,.xls,.csv,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,application/pdf" style="position:absolute;left:-9999px;width:1px;height:1px" onchange="onCostImportFile(this)">
     <div class="cost-total-row">
       <span>Total Cost</span>
       <strong id="costModalTotal">RM 0.00</strong>
@@ -1071,6 +1105,76 @@
     <div class="modal-actions">
       <button class="btn-cancel" onclick="closeCostModal()">Cancel</button>
       <button class="btn-confirm" id="costSaveBtn" onclick="saveCostModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Import cost items from Excel / CSV / PDF -->
+<div class="modal-bg" id="costImportBg" style="z-index:1100" onclick="if(event.target===this)closeCostImport()">
+  <div class="modal" style="max-width:920px">
+    <h2>Import Cost Items</h2>
+    <div id="costImportFileName" class="cost-import-note"></div>
+    <div id="costImportMatchHint" class="cost-import-note"></div>
+    <div id="costImportHint" class="cost-import-note"></div>
+    <div id="costImportError" class="cost-import-error" style="display:none"></div>
+    <div id="costImportStatus" class="cost-import-status" style="display:none"></div>
+    <div id="costImportSheetRow" class="cost-import-controls" style="display:none">
+      <label>Sheet
+        <select id="costImportSheet" onchange="onCostImportSheetChange()"></select>
+      </label>
+    </div>
+    <div id="costImportColRow" class="cost-import-controls" style="display:none">
+      <label>Description column
+        <select id="costImportDescCol" onchange="onCostImportColsChange()"></select>
+      </label>
+      <label>Amount column
+        <select id="costImportAmtCol" onchange="onCostImportColsChange()"></select>
+      </label>
+    </div>
+    <button type="button" class="cost-import-link" id="costImportChangeCols" style="display:none" onclick="showCostImportCols()">Change columns</button>
+    <div id="costImportTools" style="display:none">
+      <div id="costImportDateTools" class="cost-import-tools" style="display:none">
+        <label class="ci-field">From
+          <input type="date" id="costImportFrom" onchange="applyCostImportDateFilter()">
+        </label>
+        <label class="ci-field">To
+          <input type="date" id="costImportTo" onchange="applyCostImportDateFilter()">
+        </label>
+      </div>
+      <div class="cost-import-tools">
+        <button type="button" onclick="setCostImportChecks(true)">Select all</button>
+        <button type="button" onclick="setCostImportChecks(false)">Select none</button>
+        <label class="cost-import-group" id="costImportGroupWrap">
+          <input type="checkbox" id="costImportGroup" onchange="updateCostImportTotal()"> By supplier
+        </label>
+      </div>
+    </div>
+    <div class="cost-import-table-wrap" id="costImportTableWrap" style="display:none">
+      <table class="cost-import-table" id="costImportTable">
+        <thead>
+          <tr>
+            <th class="ci-check"><input type="checkbox" id="costImportAll" onchange="toggleCostImportAll(this)" title="Select all"></th>
+            <th class="ci-extra">Date</th>
+            <th class="ci-extra">PO No.</th>
+            <th class="ci-extra">Supplier</th>
+            <th>Description</th>
+            <th style="text-align:right">Amount</th>
+          </tr>
+        </thead>
+        <tbody id="costImportBody"></tbody>
+      </table>
+    </div>
+    <div id="costImportEmpty" class="cost-import-note" style="display:none"></div>
+    <div id="costImportNotes" style="display:none"></div>
+    <div id="costImportGroupSummary" class="cost-import-group-summary" style="display:none"></div>
+    <div class="cost-total-row">
+      <span id="costImportTickCount">0 lines ticked</span>
+      <strong id="costImportTotal">RM 0.00</strong>
+    </div>
+    <div id="costImportSheetTotal" class="cost-import-note"></div>
+    <div class="modal-actions">
+      <button type="button" class="btn-cancel" onclick="closeCostImport()">Cancel</button>
+      <button type="button" class="btn-confirm" id="costImportAddBtn" onclick="confirmCostImport()" disabled>Add 0 items</button>
     </div>
   </div>
 </div>
@@ -2823,7 +2927,7 @@ function _addCostItemRow(desc, amount, tripId) {
   const row = document.createElement('div');
   row.className = 'cost-item-row';
   if (tripId) row.dataset.tripId = tripId;
-  const safeDesc = String(desc).replace(/"/g, '&quot;');
+  const safeDesc = String(desc).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const isShared = tripId ? true : false;
   row.innerHTML = `<input type="text" class="cost-item-desc" placeholder="Description" value="${safeDesc}">` +
     `<input type="text" inputmode="decimal" class="cost-item-amt" placeholder="0.00" value="${amount > 0 ? Number(amount).toFixed(2) : ''}">` +
@@ -2869,7 +2973,942 @@ function _updateCostTotal() {
   });
   document.getElementById('costModalTotal').textContent = fmtRM(total);
 }
+
+// ---- Import cost items (Excel / CSV / PDF) ----
+// Project workbooks have one sheet per customer. The header is not always on
+// row 1: the first rows are scanned for Date / PO No. / Supplier / Description / Cost.
+// Merged cells are read from the top-left cell (SheetJS default).
+let costImport = null;
+let costImportGen = 0;
+
+function openCostImportPicker() {
+  if (!canEditCost()) return;
+  const input = document.getElementById('costImportFile');
+  if (input) input.click();
+}
+function costImportExt(file) {
+  const name = String(file && file.name || '').toLowerCase();
+  const m = name.match(/\.([a-z0-9]+)$/);
+  if (m && ['xlsx', 'xls', 'csv', 'pdf'].includes(m[1])) return m[1];
+  const type = String(file && file.type || '').toLowerCase();
+  if (type === 'application/pdf') return 'pdf';
+  if (type === 'text/csv' || type === 'application/csv' || type === 'text/comma-separated-values') return 'csv';
+  if (type === 'application/vnd.ms-excel') return 'xls';
+  if (type === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'xlsx';
+  return '';
+}
+function onCostImportFile(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file || !canEditCost()) return;
+  const gen = ++costImportGen;
+  openCostImportShell(file.name);
+  const ext = costImportExt(file);
+  if (!ext) {
+    showCostImportError('Choose an Excel (.xlsx, .xls), CSV, or PDF file.');
+    return;
+  }
+  if (ext === 'pdf') readCostPdf(file, gen);
+  else readCostSpreadsheet(file, gen, ext);
+}
+function openCostImportShell(fileName) {
+  costImport = {
+    fileName, kind: '', items: [], notes: [], sheetTotal: null, layout: '',
+    sheetName: '', sheetNames: [], matches: [], matchHint: '', grid: null,
+    detected: null, ambiguous: false, forceCols: false
+  };
+  const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text || ''; };
+  set('costImportFileName', fileName);
+  set('costImportMatchHint', '');
+  set('costImportHint', '');
+  set('costImportSheetTotal', '');
+  set('costImportTickCount', '0 lines ticked');
+  document.getElementById('costImportTotal').textContent = fmtRM(0);
+  document.getElementById('costImportError').style.display = 'none';
+  document.getElementById('costImportStatus').style.display = 'block';
+  document.getElementById('costImportStatus').textContent = 'Reading ' + fileName + '…';
+  document.getElementById('costImportSheetRow').style.display = 'none';
+  document.getElementById('costImportColRow').style.display = 'none';
+  document.getElementById('costImportChangeCols').style.display = 'none';
+  document.getElementById('costImportTools').style.display = 'none';
+  document.getElementById('costImportTableWrap').style.display = 'none';
+  document.getElementById('costImportEmpty').style.display = 'none';
+  document.getElementById('costImportNotes').style.display = 'none';
+  document.getElementById('costImportGroupSummary').style.display = 'none';
+  const btn = document.getElementById('costImportAddBtn');
+  btn.disabled = true;
+  btn.textContent = 'Add 0 items';
+  document.getElementById('costImportBg').classList.add('open');
+}
+function showCostImportError(msg) {
+  const el = document.getElementById('costImportError');
+  el.textContent = msg;
+  el.style.display = 'block';
+  document.getElementById('costImportStatus').style.display = 'none';
+  document.getElementById('costImportTools').style.display = 'none';
+  document.getElementById('costImportTableWrap').style.display = 'none';
+  document.getElementById('costImportEmpty').style.display = 'none';
+  document.getElementById('costImportAddBtn').disabled = true;
+  document.getElementById('costImportAddBtn').textContent = 'Add 0 items';
+}
+function closeCostImport() {
+  costImportGen++;
+  costImport = null;
+  const bg = document.getElementById('costImportBg');
+  if (bg) bg.classList.remove('open');
+}
+function costImportInvoiceContext() {
+  const inv = (state.invoices || []).find(i => i.id === costModalId);
+  return {
+    customer: inv ? (inv.customer || '') : '',
+    po: inv ? (inv.projectRef || '') : ''
+  };
+}
+
+function parseCostAmount(v) {
+  if (typeof v === 'number') {
+    if (!isFinite(v)) return null;
+    return Math.round(v * 100) / 100;
+  }
+  if (v == null || v instanceof Date) return null;
+  let s = String(v).trim();
+  if (!s) return null;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1).trim(); }
+  s = s.replace(/rm/ig, '').replace(/myr/ig, '').replace(/\$/g, '').replace(/,/g, '').replace(/\s+/g, '');
+  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+  let n = parseFloat(s);
+  if (!isFinite(n)) return null;
+  if (neg) n = -Math.abs(n);
+  return Math.round(n * 100) / 100;
+}
+function normCostHeader(v) {
+  return String(v == null ? '' : v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function cellHasValue(v) {
+  if (v == null) return false;
+  if (v instanceof Date) return !isNaN(v.getTime());
+  if (typeof v === 'number') return isFinite(v);
+  return String(v).trim() !== '';
+}
+function cellText(v) {
+  if (!cellHasValue(v) || v instanceof Date) return '';
+  if (typeof v === 'number') {
+    if (Number.isInteger(v)) return String(v);
+    return String(Math.round(v * 1000) / 1000);
+  }
+  return String(v).replace(/\s+/g, ' ').trim();
+}
+function excelDateToISO(v) {
+  const pad = n => String(n).padStart(2, '0');
+  const pack = (y, m, d) => (y >= 1990 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31)
+    ? (y + '-' + pad(m) + '-' + pad(d)) : '';
+  if (v instanceof Date && !isNaN(v.getTime())) {
+    // SheetJS cellDates are UTC midnight. Local midnight (a typed date) is not.
+    const utcMid = v.getUTCHours() === 0 && v.getUTCMinutes() === 0 && v.getUTCSeconds() === 0 && v.getUTCMilliseconds() === 0;
+    if (utcMid) return pack(v.getUTCFullYear(), v.getUTCMonth() + 1, v.getUTCDate());
+    return pack(v.getFullYear(), v.getMonth() + 1, v.getDate());
+  }
+  if (typeof v === 'number' && v > 20000 && v < 80000 && typeof XLSX !== 'undefined' && XLSX.SSF && XLSX.SSF.parse_date_code) {
+    const p = XLSX.SSF.parse_date_code(v);
+    if (p) return pack(p.y, p.m, p.d);
+  }
+  if (typeof v === 'string') {
+    const s = v.trim();
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return pack(+m[1], +m[2], +m[3]);
+    m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+    if (m) {
+      let y = +m[3];
+      if (y < 100) y += 2000;
+      return pack(y, +m[2], +m[1]);
+    }
+  }
+  return '';
+}
+function isCostTotalLabel(v) {
+  const s = String(v == null ? '' : v).trim();
+  if (!s) return false;
+  return /^(grand\s*total|sub\s*-?\s*total|subtotal|total|jumlah(\s+besar|\s+keseluruhan)?|net(t)?\s*total|amount\s*due|balance\s*due|rounding(\s*off)?)\s*[:.\-]?\s*$/i.test(s);
+}
+function nonEmptyIndexes(row) {
+  const idx = [];
+  for (let i = 0; i < row.length; i++) if (cellHasValue(row[i])) idx.push(i);
+  return idx;
+}
+function classifyProjectCell(v) {
+  const n = normCostHeader(v);
+  if (!n) return null;
+  if (n === 'date') return 'date';
+  if (/^(po no|po|p o|purchase order|purchase order no)$/.test(n)) return 'po';
+  if (n === 'supplier' || n === 'suppliers') return 'supplier';
+  if (/^(description|item description|particulars|particular)$/.test(n)) return 'desc';
+  if (/^(cost rm|cost|amount rm|amount|total cost)$/.test(n)) return 'cost';
+  return null;
+}
+function findProjectHeader(grid) {
+  const limit = Math.min(grid.length, 10);
+  for (let r = 0; r < limit; r++) {
+    const row = grid[r] || [];
+    const cols = { date: -1, po: -1, supplier: -1, desc: -1, cost: -1 };
+    for (let c = 0; c < row.length; c++) {
+      const role = classifyProjectCell(row[c]);
+      if (role && cols[role] < 0) cols[role] = c;
+    }
+    if (cols.desc >= 0 && cols.cost >= 0 && (cols.date >= 0 || cols.po >= 0 || cols.supplier >= 0)) {
+      return { headerRow: r, cols };
+    }
+  }
+  return null;
+}
+function parseProjectSheet(grid) {
+  const header = findProjectHeader(grid);
+  if (!header) return null;
+  const cols = header.cols;
+  const items = [];
+  const notes = [];
+  let sheetTotal = null;
+  let seenTotal = false;
+  for (let r = header.headerRow + 1; r < grid.length; r++) {
+    const row = grid[r] || [];
+    const idx = nonEmptyIndexes(row);
+    if (!idx.length) continue;
+    const date = cols.date >= 0 ? excelDateToISO(row[cols.date]) : '';
+    const po = cols.po >= 0 ? cellText(row[cols.po]) : '';
+    const supplier = cols.supplier >= 0 ? cellText(row[cols.supplier]) : '';
+    const description = cols.desc >= 0 ? cellText(row[cols.desc]) : '';
+    const amount = cols.cost >= 0 ? parseCostAmount(row[cols.cost]) : null;
+    const roles = ['date', 'po', 'supplier', 'desc', 'cost'];
+    let filledRoles = 0, headerHits = 0;
+    roles.forEach(role => {
+      const i = cols[role];
+      if (i < 0 || !cellHasValue(row[i])) return;
+      filledRoles++;
+      if (classifyProjectCell(row[i]) === role) headerHits++;
+    });
+    if (filledRoles && headerHits === filledRoles) continue;
+    const onlyCost = idx.length === 1 && idx[0] === cols.cost && amount != null;
+    const onlyDesc = idx.length === 1 && idx[0] === cols.desc && description;
+    if (onlyCost) {
+      sheetTotal = amount;
+      seenTotal = true;
+      continue;
+    }
+    if (isCostTotalLabel(description) && !supplier && !date && !po) {
+      if (amount != null && amount > 0) { sheetTotal = amount; seenTotal = true; }
+      continue;
+    }
+    if (onlyDesc && seenTotal) {
+      notes.push(description);
+      continue;
+    }
+    if (!description && !supplier && !(amount > 0)) continue;
+    const priced = amount != null && amount > 0;
+    items.push({
+      date, po, supplier, description,
+      amount: priced ? amount : null,
+      checked: priced
+    });
+  }
+  return {
+    layout: 'project', items, notes, sheetTotal,
+    detected: { headerRow: header.headerRow, descCol: cols.desc, amtCol: cols.cost, qtyCol: -1, priceCol: -1, mode: 'amount', ambiguous: false, colCount: grid.reduce((m, row) => Math.max(m, row.length), 0) },
+    ambiguous: false
+  };
+}
+
+function genericHeaderRole(v) {
+  const n = normCostHeader(v);
+  if (!n) return null;
+  if (/^(item|part|product|line)\s*(no|num|number|code|id)$/.test(n)) return null;
+  if (/^(s no|no|sno)$/.test(n)) return null;
+  if (/^(qty|quantity)$/.test(n)) return { role: 'qty', score: 5 };
+  if (/^(unit price|unit cost|u price|uprice|price each|rate)$/.test(n)) return { role: 'price', score: 5 };
+  if (/^(description|item description|particulars|particular|details|detail)$/.test(n)) return { role: 'desc', score: 6 };
+  if (/\b(description|particulars?)\b/.test(n) && !/\b(amount|total|price|qty|quantity)\b/.test(n)) return { role: 'desc', score: 5 };
+  if (/^(item|items|product|products|goods|service|services|narration)$/.test(n)) return { role: 'desc', score: 4 };
+  if (/^(desc|remark|remarks|name)$/.test(n)) return { role: 'desc', score: 3 };
+  if (/^(amount|amt|line amount|line total|total amount|amount rm|total rm|rm|net amount|nett amount|cost|cost rm)$/.test(n)) return { role: 'amount', score: 6 };
+  if (/\bamount\b/.test(n) && !/\bunit\b/.test(n)) return { role: 'amount', score: 5 };
+  if (/^(total|subtotal|sub total|grand total)$/.test(n)) return { role: 'amount', score: 4 };
+  if (/\btotal\b/.test(n) && !/\b(qty|quantity|unit)\b/.test(n)) return { role: 'amount', score: 3 };
+  if (/^(price|value|sum)$/.test(n)) return { role: 'amount', score: 2 };
+  return null;
+}
+function bestCostRole(list) {
+  if (!list.length) return { idx: -1, score: 0, tie: false };
+  let best = list[0], tie = false;
+  for (let i = 1; i < list.length; i++) {
+    if (list[i].score > best.score) { best = list[i]; tie = false; }
+    else if (list[i].score === best.score) tie = true;
+  }
+  return { idx: best.idx, score: best.score, tie };
+}
+function isPlainAmount(v) {
+  if (typeof v === 'number') return isFinite(v);
+  if (v instanceof Date) return false;
+  return parseCostAmount(v) != null && /^-?[\d,.\s$()]*$/i.test(String(v).replace(/rm|myr/ig, '').trim());
+}
+function detectGenericColumns(grid) {
+  const width = grid.reduce((m, row) => Math.max(m, row.length), 0);
+  const limit = Math.min(grid.length, 15);
+  for (let r = 0; r < limit; r++) {
+    const row = grid[r] || [];
+    const descs = [], amts = [], qtys = [], prices = [];
+    for (let c = 0; c < row.length; c++) {
+      const role = genericHeaderRole(row[c]);
+      if (!role) continue;
+      const rec = { idx: c, score: role.score };
+      if (role.role === 'desc') descs.push(rec);
+      else if (role.role === 'amount') amts.push(rec);
+      else if (role.role === 'qty') qtys.push(rec);
+      else if (role.role === 'price') prices.push(rec);
+    }
+    if (!descs.length) continue;
+    if (!amts.length && !(qtys.length && prices.length)) continue;
+    const desc = bestCostRole(descs);
+    const amt = bestCostRole(amts);
+    const qty = bestCostRole(qtys);
+    const price = bestCostRole(prices);
+    if (amt.idx >= 0) {
+      return {
+        headerRow: r, descCol: desc.idx, amtCol: amt.idx, qtyCol: qty.idx, priceCol: price.idx,
+        mode: 'amount', ambiguous: !!(desc.tie || amt.tie || (amt.score <= 2 && qty.idx >= 0)), colCount: width
+      };
+    }
+    return {
+      headerRow: r, descCol: desc.idx, amtCol: -1, qtyCol: qty.idx, priceCol: price.idx,
+      mode: 'qtyprice', ambiguous: !!(desc.tie || qty.tie || price.tie), colCount: width
+    };
+  }
+  const textMax = new Array(width).fill(0);
+  const textSum = new Array(width).fill(0);
+  const numCount = new Array(width).fill(0);
+  grid.forEach(row => {
+    for (let c = 0; c < width; c++) {
+      const v = row[c];
+      if (!cellHasValue(v)) continue;
+      if (isPlainAmount(v)) numCount[c]++;
+      else {
+        const len = String(v).trim().length;
+        textSum[c] += len;
+        if (len > textMax[c]) textMax[c] = len;
+      }
+    }
+  });
+  let descCol = -1, bestMax = -1, bestSum = -1;
+  for (let c = 0; c < width; c++) {
+    if (textMax[c] > bestMax || (textMax[c] === bestMax && textSum[c] > bestSum)) {
+      descCol = c; bestMax = textMax[c]; bestSum = textSum[c];
+    }
+  }
+  if (descCol < 0) descCol = 0;
+  let amtCol = -1;
+  for (let c = width - 1; c >= 0; c--) {
+    if (numCount[c] > 0 && c !== descCol) { amtCol = c; break; }
+  }
+  return { headerRow: -1, descCol, amtCol, qtyCol: -1, priceCol: -1, mode: 'amount', ambiguous: true, colCount: width };
+}
+function extractGenericItems(grid, det) {
+  const items = [];
+  const start = det.headerRow >= 0 ? det.headerRow + 1 : 0;
+  for (let r = start; r < grid.length; r++) {
+    const row = grid[r] || [];
+    if (!nonEmptyIndexes(row).length) continue;
+    const description = cellText(row[det.descCol]);
+    if (!description || isCostTotalLabel(description)) continue;
+    if (genericHeaderRole(description) && genericHeaderRole(description).role === 'desc') {
+      const amtCell = det.mode === 'amount' ? row[det.amtCol] : row[det.priceCol];
+      if (!isPlainAmount(amtCell)) continue;
+    }
+    let amount = null;
+    if (det.mode === 'qtyprice') {
+      const q = parseCostAmount(row[det.qtyCol]);
+      const p = parseCostAmount(row[det.priceCol]);
+      if (q == null || p == null) continue;
+      amount = Math.round(q * p * 100) / 100;
+    } else {
+      amount = parseCostAmount(row[det.amtCol]);
+    }
+    if (amount == null || !(amount > 0)) continue;
+    items.push({ date: '', po: '', supplier: '', description, amount, checked: true });
+  }
+  return items;
+}
+function parseCostGrid(grid) {
+  const project = parseProjectSheet(grid);
+  if (project) return project;
+  const detected = detectGenericColumns(grid);
+  return {
+    layout: 'generic',
+    items: extractGenericItems(grid, detected),
+    notes: [],
+    sheetTotal: null,
+    detected,
+    ambiguous: detected.ambiguous
+  };
+}
+function readCostGrid(sheet) {
+  if (!sheet) return [];
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true, blankrows: false });
+  return rows.map(r => Array.isArray(r) ? r : []);
+}
+function sheetHasValues(sheet) {
+  if (!sheet) return false;
+  return Object.keys(sheet).some(k => k.charAt(0) !== '!' && sheet[k] && cellHasValue(sheet[k].v));
+}
+function costSheetScore(sheetName, customer, po) {
+  const stop = { sdn: 1, bhd: 1, berhad: 1, the: 1, and: 1, co: 1, ltd: 1, plt: 1, for: 1, po: 1, no: 1 };
+  const tokens = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter(t => t.length >= 2 && !stop[t] && !/^\d+$/.test(t));
+  const name = String(sheetName || '').toLowerCase();
+  const sheetTokens = tokens(sheetName);
+  let score = 0;
+  tokens(customer).forEach(t => {
+    if (sheetTokens.indexOf(t) >= 0) score += 3;
+    else if (name.indexOf(t) >= 0) score += 2;
+  });
+  const poNorm = String(po || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const compact = name.replace(/[^a-z0-9]+/g, '');
+  if (poNorm.length >= 3 && compact.indexOf(poNorm) >= 0) score += 8;
+  return score;
+}
+function chooseCostSheet(names, customer, po) {
+  if (names.length === 1) return { selected: names[0], matches: [], reason: 'only' };
+  const scored = names.map(n => ({ name: n, score: costSheetScore(n, customer, po) }))
+    .sort((a, b) => b.score - a.score);
+  const best = scored[0] ? scored[0].score : 0;
+  const matches = best >= 3 ? scored.filter(s => s.score >= 3 && s.score >= best - 2).map(s => s.name) : [];
+  if (matches.length === 1) return { selected: matches[0], matches, reason: 'one' };
+  if (matches.length > 1) return { selected: '', matches, reason: 'several' };
+  return { selected: '', matches: [], reason: 'none' };
+}
+function costMatchHint(choice, customer) {
+  const who = customer ? customer : 'this invoice';
+  if (choice.reason === 'several') {
+    return 'Several sheets match ' + who + ': ' + choice.matches.join(', ') + '. None was selected — pick the sheet for this invoice.';
+  }
+  if (choice.reason === 'one') return 'Matched this invoice to “' + choice.selected + '”.';
+  if (choice.reason === 'none') return 'No sheet name matched ' + who + '. Choose the project sheet.';
+  return '';
+}
+
+async function readCostSpreadsheet(file, gen, ext) {
+  if (typeof XLSX === 'undefined') {
+    showCostImportError('The spreadsheet reader did not load. Check your connection and try again.');
+    return;
+  }
+  try {
+    const data = new Uint8Array(await file.arrayBuffer());
+    if (gen !== costImportGen) return;
+    const wb = XLSX.read(data, { type: 'array', cellDates: true });
+    const names = (wb.SheetNames || []).filter(n => sheetHasValues(wb.Sheets[n]));
+    if (!names.length) {
+      showCostImportError('This file has no rows to import.');
+      return;
+    }
+    const ctx = costImportInvoiceContext();
+    const choice = chooseCostSheet(names, ctx.customer, ctx.po);
+    costImport.kind = 'sheet';
+    costImport.workbook = wb;
+    costImport.sheetNames = names;
+    costImport.matches = choice.matches;
+    costImport.matchReason = choice.reason;
+    costImport.matchHint = costMatchHint(choice, ctx.customer);
+    document.getElementById('costImportStatus').style.display = 'none';
+    if (choice.selected) showCostSheet(choice.selected);
+    else {
+      costImport.sheetName = '';
+      renderCostImport();
+    }
+  } catch (e) {
+    if (gen !== costImportGen) return;
+    showCostImportError('Could not read this ' + String(ext || 'spreadsheet').toUpperCase() + ' file. ' + (e && e.message ? e.message : ''));
+  }
+}
+function showCostSheet(name) {
+  if (!costImport || !costImport.workbook) return;
+  const grid = readCostGrid(costImport.workbook.Sheets[name]);
+  const parsed = parseCostGrid(grid);
+  costImport.sheetName = name;
+  costImport.grid = grid;
+  costImport.layout = parsed.layout;
+  costImport.items = parsed.items;
+  costImport.notes = parsed.notes || [];
+  costImport.sheetTotal = parsed.sheetTotal == null ? null : parsed.sheetTotal;
+  costImport.detected = parsed.detected;
+  costImport.ambiguous = !!parsed.ambiguous;
+  costImport.forceCols = !!parsed.ambiguous;
+  const from = document.getElementById('costImportFrom');
+  const to = document.getElementById('costImportTo');
+  const group = document.getElementById('costImportGroup');
+  if (from) from.value = '';
+  if (to) to.value = '';
+  if (group) group.checked = false;
+  renderCostImport();
+}
+function onCostImportSheetChange() {
+  if (!costImport) return;
+  const name = document.getElementById('costImportSheet').value;
+  if (!name) {
+    costImport.sheetName = '';
+    costImport.items = [];
+    costImport.notes = [];
+    costImport.sheetTotal = null;
+    costImport.layout = '';
+    renderCostImport();
+    return;
+  }
+  showCostSheet(name);
+}
+
+function colLetter(idx) {
+  let s = '', n = idx;
+  do { s = String.fromCharCode(65 + (n % 26)) + s; n = Math.floor(n / 26) - 1; } while (n >= 0);
+  return s;
+}
+function costColLabel(grid, det, idx) {
+  const letter = colLetter(idx);
+  if (det && det.headerRow >= 0 && grid[det.headerRow]) {
+    const name = cellText(grid[det.headerRow][idx]);
+    if (name) return name + ' (' + letter + ')';
+  }
+  return 'Column ' + letter;
+}
+function showCostImportCols() {
+  if (!costImport) return;
+  costImport.forceCols = true;
+  renderCostImportColumns();
+}
+function renderCostImportColumns() {
+  const row = document.getElementById('costImportColRow');
+  const link = document.getElementById('costImportChangeCols');
+  const det = costImport.detected;
+  const show = !!(costImport.kind === 'sheet' && det && (costImport.ambiguous || costImport.forceCols));
+  if (link) link.style.display = (costImport.kind === 'sheet' && det && !show) ? 'inline' : 'none';
+  if (!show) { row.style.display = 'none'; return; }
+  row.style.display = 'flex';
+  const descSel = document.getElementById('costImportDescCol');
+  const amtSel = document.getElementById('costImportAmtCol');
+  descSel.innerHTML = '';
+  amtSel.innerHTML = '';
+  const width = det.colCount || (costImport.grid || []).reduce((m, r) => Math.max(m, r.length), 0);
+  for (let c = 0; c < width; c++) {
+    const label = costColLabel(costImport.grid || [], det, c);
+    const o1 = document.createElement('option');
+    o1.value = String(c);
+    o1.textContent = label;
+    descSel.appendChild(o1);
+    const o2 = document.createElement('option');
+    o2.value = String(c);
+    o2.textContent = label;
+    amtSel.appendChild(o2);
+  }
+  if (det.qtyCol >= 0 && det.priceCol >= 0) {
+    const o = document.createElement('option');
+    o.value = 'qtyprice';
+    o.textContent = 'Qty × unit price (' + costColLabel(costImport.grid, det, det.qtyCol) + ' × ' + costColLabel(costImport.grid, det, det.priceCol) + ')';
+    amtSel.appendChild(o);
+  }
+  if (det.descCol >= 0) descSel.value = String(det.descCol);
+  amtSel.value = det.mode === 'qtyprice' ? 'qtyprice' : String(det.amtCol);
+}
+function onCostImportColsChange() {
+  if (!costImport || !costImport.detected) return;
+  const descCol = parseInt(document.getElementById('costImportDescCol').value, 10);
+  const amtVal = document.getElementById('costImportAmtCol').value;
+  const det = Object.assign({}, costImport.detected, { descCol });
+  if (amtVal === 'qtyprice') { det.mode = 'qtyprice'; det.amtCol = -1; }
+  else { det.mode = 'amount'; det.amtCol = parseInt(amtVal, 10); }
+  costImport.detected = det;
+  costImport.layout = 'generic';
+  costImport.items = extractGenericItems(costImport.grid || [], det);
+  costImport.notes = [];
+  costImport.sheetTotal = null;
+  costImport.ambiguous = false;
+  costImport.forceCols = true;
+  renderCostImport();
+}
+
+function renderCostImport() {
+  if (!costImport) return;
+  document.getElementById('costImportStatus').style.display = 'none';
+  document.getElementById('costImportError').style.display = 'none';
+  document.getElementById('costImportFileName').textContent = costImport.fileName || '';
+  document.getElementById('costImportMatchHint').textContent = costImport.matchHint || '';
+  const sheetRow = document.getElementById('costImportSheetRow');
+  const names = costImport.sheetNames || [];
+  if (costImport.kind === 'sheet' && names.length > 1) {
+    sheetRow.style.display = 'flex';
+    const sel = document.getElementById('costImportSheet');
+    sel.innerHTML = '';
+    if (!costImport.sheetName) {
+      const ph = document.createElement('option');
+      ph.value = '';
+      ph.textContent = 'Select a project sheet…';
+      sel.appendChild(ph);
+    }
+    names.forEach(n => {
+      const opt = document.createElement('option');
+      opt.value = n;
+      opt.textContent = ((costImport.matches || []).indexOf(n) >= 0 ? '★ ' : '') + n;
+      sel.appendChild(opt);
+    });
+    sel.value = costImport.sheetName || '';
+  } else sheetRow.style.display = 'none';
+  renderCostImportColumns();
+
+  const project = costImport.layout === 'project';
+  const hint = document.getElementById('costImportHint');
+  if (!costImport.sheetName && costImport.kind === 'sheet' && names.length > 1) {
+    hint.textContent = 'Pick a sheet. Importing a whole project sheet into one invoice can overstate the cost when the sheet lists more than one invoice.';
+  } else if (project) {
+    hint.textContent = 'Tick the lines that belong on this invoice. Blank supplier lines such as SST are kept. By supplier is off, so each ticked line is added on its own.';
+  } else if (costImport.kind === 'pdf') {
+    hint.textContent = 'Lines read from the PDF. Uncheck any row you do not want. Summary totals are left out; a tax line such as SST 8% is kept when it has its own amount.';
+  } else if (costImport.ambiguous || costImport.forceCols) {
+    hint.textContent = costImport.ambiguous
+      ? 'Column detection was uncertain. Choose the description and amount columns if the rows look wrong.'
+      : 'Using the description and amount columns you picked.';
+  } else if (costImport.items && costImport.items.length) {
+    hint.textContent = 'Check the rows to add. Change columns if a description or amount is in the wrong field.';
+  } else hint.textContent = '';
+
+  const tools = document.getElementById('costImportTools');
+  const hasRows = costImport.items && costImport.items.length;
+  tools.style.display = hasRows ? 'block' : 'none';
+  document.getElementById('costImportDateTools').style.display = project ? 'flex' : 'none';
+  document.getElementById('costImportGroupWrap').style.display = project ? 'flex' : 'none';
+
+  const table = document.getElementById('costImportTable');
+  table.classList.toggle('generic', !project);
+  const body = document.getElementById('costImportBody');
+  body.innerHTML = '';
+  const wrap = document.getElementById('costImportTableWrap');
+  const empty = document.getElementById('costImportEmpty');
+  if (!hasRows) {
+    wrap.style.display = 'none';
+    if (costImport.kind === 'sheet' && !costImport.sheetName && names.length > 1) {
+      empty.style.display = 'none';
+    } else if (costImport.sheetName || costImport.kind === 'pdf' || names.length <= 1) {
+      empty.style.display = 'block';
+      empty.textContent = 'No cost items found in this file.';
+    } else empty.style.display = 'none';
+  } else {
+    empty.style.display = 'none';
+    wrap.style.display = 'block';
+    costImport.items.forEach((it, i) => body.appendChild(costImportRowEl(it, i)));
+  }
+  renderCostImportNotes();
+  updateCostImportTotal();
+}
+function costImportRowEl(it, i) {
+  const tr = document.createElement('tr');
+  tr.className = 'cost-import-row';
+  tr.dataset.idx = String(i);
+  const tdC = document.createElement('td');
+  tdC.className = 'ci-check';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox';
+  cb.className = 'cost-import-cb';
+  cb.checked = !!it.checked;
+  cb.addEventListener('change', () => { syncCostImportRow(tr); syncCostImportAll(); updateCostImportTotal(); });
+  tdC.appendChild(cb);
+  const meta = (text, extra) => {
+    const td = document.createElement('td');
+    if (extra) td.className = 'ci-extra';
+    td.textContent = text || '';
+    return td;
+  };
+  const tdD = document.createElement('td');
+  const desc = document.createElement('input');
+  desc.type = 'text';
+  desc.className = 'cost-import-desc';
+  desc.value = it.description || '';
+  desc.addEventListener('input', () => { syncCostImportRow(tr); updateCostImportTotal(); });
+  tdD.appendChild(desc);
+  const tdA = document.createElement('td');
+  const amt = document.createElement('input');
+  amt.type = 'text';
+  amt.inputMode = 'decimal';
+  amt.className = 'cost-import-amt';
+  amt.value = it.amount != null && it.amount > 0 ? Number(it.amount).toFixed(2) : '';
+  amt.placeholder = '';
+  const badge = document.createElement('span');
+  badge.className = 'cost-import-noprice';
+  const refreshBadge = () => { badge.textContent = amt.value.trim() === '' || !(parseCostAmount(amt.value) > 0) ? 'no price' : ''; };
+  refreshBadge();
+  amt.addEventListener('input', () => { refreshBadge(); syncCostImportRow(tr); updateCostImportTotal(); });
+  tdA.appendChild(amt);
+  tdA.appendChild(badge);
+  tr.appendChild(tdC);
+  tr.appendChild(meta(it.date ? fmtDate(it.date) : '', true));
+  tr.appendChild(meta(it.po, true));
+  tr.appendChild(meta(it.supplier, true));
+  tr.appendChild(tdD);
+  tr.appendChild(tdA);
+  return tr;
+}
+function syncCostImportRow(tr) {
+  if (!costImport) return;
+  const it = costImport.items[+tr.dataset.idx];
+  if (!it) return;
+  it.checked = tr.querySelector('.cost-import-cb').checked;
+  it.description = tr.querySelector('.cost-import-desc').value;
+  const raw = tr.querySelector('.cost-import-amt').value;
+  const n = parseCostAmount(raw);
+  it.amount = n != null && n > 0 ? n : null;
+}
+function syncCostImportAll() {
+  const boxes = document.querySelectorAll('#costImportBody .cost-import-cb');
+  const all = document.getElementById('costImportAll');
+  if (!all) return;
+  all.checked = boxes.length > 0 && Array.prototype.every.call(boxes, cb => cb.checked);
+}
+function renderCostImportNotes() {
+  const el = document.getElementById('costImportNotes');
+  el.innerHTML = '';
+  const notes = (costImport && costImport.notes) || [];
+  if (!notes.length) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  const h = document.createElement('div');
+  h.className = 'cost-import-note';
+  h.style.marginTop = '8px';
+  h.textContent = 'Notes on this sheet (not imported)';
+  el.appendChild(h);
+  notes.forEach(n => {
+    const d = document.createElement('div');
+    d.className = 'cost-import-note-line';
+    d.textContent = n;
+    el.appendChild(d);
+  });
+}
+function savedLineDescription(it) {
+  const desc = String(it.description || '').trim();
+  const supplier = String(it.supplier || '').trim();
+  if (supplier && desc) return supplier + ' - ' + desc;
+  return desc || supplier;
+}
+function costImportRowsToAdd() {
+  if (!costImport) return [];
+  const ticked = costImport.items.filter(it => it.checked && it.amount != null && it.amount > 0);
+  const groupOn = costImport.layout === 'project' && document.getElementById('costImportGroup') && document.getElementById('costImportGroup').checked;
+  if (!groupOn) {
+    return ticked.map(it => ({ description: savedLineDescription(it), amount: it.amount }));
+  }
+  const out = [];
+  const byKey = {};
+  ticked.forEach(it => {
+    const supplier = String(it.supplier || '').trim();
+    if (!supplier) {
+      out.push({ description: String(it.description || '').trim(), amount: it.amount });
+      return;
+    }
+    const key = supplier.toLowerCase();
+    if (!byKey[key]) {
+      byKey[key] = { description: supplier, amount: 0 };
+      out.push(byKey[key]);
+    }
+    byKey[key].amount = Math.round((byKey[key].amount + it.amount) * 100) / 100;
+  });
+  return out.filter(r => r.amount > 0);
+}
+function renderGroupSummary(rows) {
+  const el = document.getElementById('costImportGroupSummary');
+  const groupOn = costImport && costImport.layout === 'project' && document.getElementById('costImportGroup').checked;
+  if (!groupOn) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  el.style.display = 'block';
+  el.innerHTML = '';
+  const title = document.createElement('div');
+  title.style.color = '#7f97b3';
+  title.style.marginBottom = '4px';
+  title.textContent = 'By supplier — these rows will be added:';
+  el.appendChild(title);
+  if (!rows.length) {
+    const none = document.createElement('div');
+    none.textContent = 'Nothing ticked with a price.';
+    el.appendChild(none);
+  } else {
+    rows.forEach(r => {
+      const d = document.createElement('div');
+      d.textContent = r.description + ' — ' + fmtRM(r.amount);
+      el.appendChild(d);
+    });
+  }
+  const unpriced = {};
+  (costImport.items || []).forEach(it => {
+    if (it.amount != null && it.amount > 0) return;
+    const s = String(it.supplier || '').trim();
+    if (!s) return;
+    unpriced[s] = (unpriced[s] || 0) + 1;
+  });
+  Object.keys(unpriced).forEach(s => {
+    const d = document.createElement('div');
+    d.style.color = '#f39c12';
+    d.textContent = s + ': ' + unpriced[s] + ' with no price (left out unless you enter an amount and tick it).';
+    el.appendChild(d);
+  });
+}
+function renderSheetSanity() {
+  const el = document.getElementById('costImportSheetTotal');
+  if (!costImport || costImport.layout !== 'project' || !costImport.sheetName) {
+    el.textContent = '';
+    el.className = 'cost-import-note';
+    return;
+  }
+  const parsed = costImport.items.reduce((s, it) => s + (it.amount > 0 ? it.amount : 0), 0);
+  let text = 'Parsed ' + fmtRM(parsed);
+  if (costImport.sheetTotal != null) {
+    text += ' · Sheet total ' + fmtRM(costImport.sheetTotal);
+    const same = Math.round(parsed * 100) === Math.round(costImport.sheetTotal * 100);
+    el.className = 'cost-import-note ' + (same ? 'cost-import-match' : 'cost-import-mismatch');
+    if (!same) text += ' — these differ';
+  } else el.className = 'cost-import-note';
+  el.textContent = text;
+}
+function updateCostImportTotal() {
+  if (!costImport) return;
+  const ticked = costImport.items.filter(it => it.checked);
+  const sum = ticked.reduce((s, it) => s + (it.amount > 0 ? it.amount : 0), 0);
+  document.getElementById('costImportTickCount').textContent = ticked.length + (ticked.length === 1 ? ' line ticked' : ' lines ticked');
+  document.getElementById('costImportTotal').textContent = fmtRM(sum);
+  const rows = costImportRowsToAdd();
+  const btn = document.getElementById('costImportAddBtn');
+  btn.disabled = rows.length === 0;
+  btn.textContent = 'Add ' + rows.length + (rows.length === 1 ? ' item' : ' items');
+  renderGroupSummary(rows);
+  renderSheetSanity();
+  syncCostImportAll();
+}
+function applyCostImportDateFilter() {
+  if (!costImport) return;
+  const from = document.getElementById('costImportFrom').value;
+  const to = document.getElementById('costImportTo').value;
+  const active = !!(from || to);
+  costImport.items.forEach((it, i) => {
+    let on;
+    if (!active) on = it.amount != null && it.amount > 0;
+    else on = !!(it.date && (!from || it.date >= from) && (!to || it.date <= to));
+    it.checked = on;
+    const cb = document.querySelector('#costImportBody .cost-import-row[data-idx="' + i + '"] .cost-import-cb');
+    if (cb) cb.checked = on;
+  });
+  updateCostImportTotal();
+}
+function setCostImportChecks(on) {
+  if (!costImport) return;
+  costImport.items.forEach((it, i) => {
+    it.checked = !!on;
+    const cb = document.querySelector('#costImportBody .cost-import-row[data-idx="' + i + '"] .cost-import-cb');
+    if (cb) cb.checked = !!on;
+  });
+  updateCostImportTotal();
+}
+function toggleCostImportAll(master) {
+  setCostImportChecks(master.checked);
+}
+function confirmCostImport() {
+  if (!canEditCost() || !costImport) return;
+  const rows = costImportRowsToAdd();
+  if (!rows.length) return;
+  rows.forEach(it => _addCostItemRow(it.description, it.amount));
+  _updateCostTotal();
+  closeCostImport();
+}
+
+async function readCostPdf(file, gen) {
+  const key = getClaudeKey();
+  if (!key) {
+    showCostImportError('No Claude API key is set. An admin can save one under Users → Claude API Key, then import the PDF again.');
+    return;
+  }
+  if (file.size > 30 * 1024 * 1024) {
+    showCostImportError('This PDF is too large to send (over 30 MB).');
+    return;
+  }
+  try {
+    const base64 = await fileToBase64(file);
+    if (gen !== costImportGen) return;
+    const prompt = `Extract every cost line item from this document.
+Return ONLY a JSON array and nothing else — no markdown, no commentary:
+[{"description":"line text","amount":0}]
+Rules:
+- description is the line text. amount is a plain number with no currency symbol or commas.
+- Skip blank lines and column headers.
+- Skip summary lines: subtotal, total, grand total, amount due, balance due, and a tax figure that only summarises the document.
+- Keep a tax or SST line when it is its own cost line with its own amount (for example "SST 8%"). Do not drop it just because it mentions tax or SST.
+- If a line has a quantity and a unit price but no line amount, set amount to quantity times unit price.
+- Do not invent lines that are not in the document.`;
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': key,
+        'anthropic-version': '2023-06-01',
+        'anthropic-dangerous-direct-browser-access': 'true'
+      },
+      body: JSON.stringify({
+        model: 'claude-sonnet-4-6',
+        max_tokens: 4096,
+        messages: [{ role: 'user', content: [
+          { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: base64 } },
+          { type: 'text', text: prompt }
+        ]}]
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (gen !== costImportGen) return;
+    if (!res.ok) {
+      const msg = (data.error && data.error.message) || ('HTTP ' + res.status);
+      if (res.status === 401) {
+        showCostImportError('Claude rejected the API key. Ask an admin to check the key under Users → Claude API Key.');
+        return;
+      }
+      showCostImportError('Could not read this PDF. ' + msg);
+      return;
+    }
+    if (data.stop_reason === 'max_tokens') {
+      showCostImportError('This PDF has too many lines to read in one pass. Split it and import again.');
+      return;
+    }
+    const text = (data.content && data.content[0] && data.content[0].text) || '';
+    const items = parseCostPdfItems(text);
+    costImport.kind = 'pdf';
+    costImport.layout = 'generic';
+    costImport.items = items;
+    costImport.notes = [];
+    costImport.sheetTotal = null;
+    costImport.sheetNames = [];
+    costImport.matchHint = '';
+    document.getElementById('costImportStatus').style.display = 'none';
+    renderCostImport();
+  } catch (e) {
+    if (gen !== costImportGen) return;
+    showCostImportError('Could not read this PDF. ' + (e && e.message ? e.message : 'The request failed.'));
+  }
+}
+function parseCostPdfItems(text) {
+  let s = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const start = s.indexOf('[');
+  const end = s.lastIndexOf(']');
+  if (start < 0 || end <= start) throw new Error('Claude did not return a list of cost items.');
+  let arr;
+  try { arr = JSON.parse(s.slice(start, end + 1)); }
+  catch (err) { throw new Error('Claude did not return valid cost items.'); }
+  if (!Array.isArray(arr)) throw new Error('Claude did not return a list of cost items.');
+  const items = [];
+  arr.forEach(row => {
+    if (!row || typeof row !== 'object') return;
+    const description = String(row.description == null ? (row.desc || '') : row.description).replace(/\s+/g, ' ').trim();
+    const amount = parseCostAmount(row.amount);
+    if (!description || amount == null || !(amount > 0)) return;
+    if (isCostTotalLabel(description)) return;
+    items.push({ date: '', po: '', supplier: '', description, amount, checked: true });
+  });
+  return items;
+}
+
 function closeCostModal() {
+  if (document.getElementById('costImportBg') && document.getElementById('costImportBg').classList.contains('open')) closeCostImport();
   document.getElementById('costModalBg').classList.remove('open');
   document.getElementById('tripEnabled').checked = false;
   document.getElementById('tripSection').style.display = 'none';
@@ -7772,6 +8811,10 @@ function init() {
 
 document.addEventListener('keydown', e => {
   if (e.key==='Escape') {
+    if (document.getElementById('costImportBg') && document.getElementById('costImportBg').classList.contains('open')) {
+      closeCostImport();
+      return;
+    }
     closeInvoiceModal(); closePaymentModal(); closeCommentsModal(); closeProfileModal();
     closeDateAdjRequest(); closeDateAdjReview();
     closeCostReviewRequest(); closeCostReviewMgmt();

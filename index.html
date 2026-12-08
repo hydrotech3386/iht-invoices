@@ -5819,14 +5819,14 @@ function renderStock() {
       <td class="r ${low ? 'stk-low' : ''}" title="${low ? 'At or below minimum qty ' + stkEsc(it.minQty) : ''}">${stkQty(qty)} ${stkEsc(it.unit || '')}${low ? ' ⚠' : ''}</td>
       <td class="r" style="color:${reserved ? '#4fc3f7' : '#555'}">${reserved ? `<span style="cursor:pointer;text-decoration:underline" onclick="showStockItemReservations('${it.id}')">${stkQty(reserved)}</span>` : '—'}</td>
       <td class="r" style="font-weight:700;color:${avail > 0 ? '#5dfc8d' : '#e94560'}">${stkQty(avail)}</td>
-      ${editor ? `<td class="r">${fmtRM(cost)}</td><td class="r">${fmtRM(val)}</td>` : ''}
+      ${editor ? `<td class="r">${fmtRM(val)}</td>` : ''}
       <td class="c">${actions}</td>
     </tr>`;
   }).join('');
   box.innerHTML = `<div class="stk-wrap"><table class="stk-table">
       <thead><tr><th>PN</th><th>Description</th><th>Category</th><th class="r">Qty in hand</th>
         <th class="r">Reserved</th><th class="r">Available</th>
-        ${editor ? '<th class="r">Cost / unit</th><th class="r">Stock value</th>' : ''}<th class="c">Actions</th></tr></thead>
+        ${editor ? '<th class="r">Stock value</th>' : ''}<th class="c">Actions</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div class="stk-total"><span>${items.length} item(s)${lowCount ? ` · <span style="color:#e94560">${lowCount} low stock</span>` : ''}</span>
       ${editor ? `<span>Total stock value: ${fmtRM(totalVal)}</span>` : ''}</div>`;

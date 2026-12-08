@@ -1191,11 +1191,8 @@
     </div>
     <div id="stkOpeningRow">
       <div class="section-divider" id="stkQtySection">Opening stock</div>
-      <div class="form-2col">
-        <div class="form-row"><label id="stkOpenQtyLbl">Opening qty</label><input id="stkOpenQty" type="number" min="0" step="1" placeholder="0"></div>
-        <div class="form-row"><label>Cost per unit (RM)</label><input id="stkOpenCost" type="number" min="0" step="0.01" placeholder="0.00"></div>
-      </div>
-      <div id="stkQtyHint" style="display:none;font-size:11px;color:#7f97b3;margin:-6px 0 10px">Changing these is recorded in the In / Out History as an adjustment.</div>
+      <div class="form-row"><label id="stkOpenQtyLbl">Opening qty</label><input id="stkOpenQty" type="number" min="0" step="1" placeholder="0"></div>
+      <div id="stkQtyHint" style="display:none;font-size:11px;color:#7f97b3;margin:-6px 0 10px">Changing the qty is recorded in the In / Out History as an adjustment.</div>
     </div>
     <div class="form-row"><label>Notes</label><textarea id="stkNotes"></textarea></div>
     <div class="modal-actions">
@@ -1217,7 +1214,6 @@
       <div class="form-row"><label>Date</label><input id="stkMoveDate" type="date"></div>
       <div class="form-row"><label id="stkMoveQtyLbl">Quantity</label><input id="stkMoveQty" type="number" min="0" step="1"></div>
     </div>
-    <div class="form-row" id="stkMoveCostRow"><label>Cost per unit (RM)</label><input id="stkMoveCost" type="number" min="0" step="0.01"></div>
     <div class="form-row" id="stkMoveReasonRow"><label>Reason</label>
       <select id="stkMoveReason"></select>
     </div>
@@ -5644,11 +5640,12 @@ function renderCommissionPage() {
 // =====================================================================
 //  Stock inventory (admin / management)
 //  RTDB: stock/items/{id}  = { pn, name, category, unit, minQty, location, notes,
-//                              qtyOnHand, unitCost, createdAt, updatedAt }
+//                              qtyOnHand, createdAt, updatedAt }
 //        stock/moves/{id}  = { itemId, pn, name, type:'in'|'out'|'adjust', qty (signed),
-//                              unitCost, date, reason, ref, remark, balanceAfter, by, at }
+//                              date, reason, ref, remark, balanceAfter, by, at }
 //  Kept apart from `invoices` so stock writes never touch invoice data.
-//  unitCost is a weighted average, updated on every Stock In.
+//  Older items and movements may still carry unitCost (movements may also have
+//  prevUnitCost). Those fields are left in Firebase and are not read or written.
 // =====================================================================
 const STOCK_CATEGORIES = ['Pump', 'Box Product', 'Spare Part'];
 const STOCK_REASONS = {
@@ -5660,7 +5657,7 @@ const STOCK_REASONS = {
 //                              salesman, uid, customer, remark,
 //                              status:'active'|'completed'|'cancelled'|'expired',
 //                              createdAt, closedAt, closedBy, moveId }
-//  Roles: admin / account / management edit; salesman views (no cost) and reserves.
+//  Roles: admin / account / management edit; salesman views and reserves.
 //  A reservation holds stock until dateRequired + 14 days; after that it expires
 //  and the qty is released. Recording a Stock Out against it completes it.
 const STOCK_HOLD_DAYS = 14;
@@ -5795,14 +5792,11 @@ function renderStock() {
     return;
   }
   if (!items.length) { box.innerHTML = '<div class="report-empty">No items match.</div>'; return; }
-  let totalVal = 0, lowCount = 0;
+  let lowCount = 0;
   const rows = items.map(it => {
     const qty = Number(it.qtyOnHand) || 0;
-    const cost = Number(it.unitCost) || 0;
     const reserved = stockReservedQty(it.id);
     const avail = qty - reserved;
-    const val = qty * cost;
-    totalVal += val;
     const low = (Number(it.minQty) || 0) > 0 && qty <= Number(it.minQty);
     if (low) lowCount++;
     const actions = editor
@@ -5819,17 +5813,14 @@ function renderStock() {
       <td class="r ${low ? 'stk-low' : ''}" title="${low ? 'At or below minimum qty ' + stkEsc(it.minQty) : ''}">${stkQty(qty)} ${stkEsc(it.unit || '')}${low ? ' ⚠' : ''}</td>
       <td class="r" style="color:${reserved ? '#4fc3f7' : '#555'}">${reserved ? `<span style="cursor:pointer;text-decoration:underline" onclick="showStockItemReservations('${it.id}')">${stkQty(reserved)}</span>` : '—'}</td>
       <td class="r" style="font-weight:700;color:${avail > 0 ? '#5dfc8d' : '#e94560'}">${stkQty(avail)}</td>
-      ${editor ? `<td class="r">${fmtRM(val)}</td>` : ''}
       <td class="c">${actions}</td>
     </tr>`;
   }).join('');
   box.innerHTML = `<div class="stk-wrap"><table class="stk-table">
       <thead><tr><th>PN</th><th>Description</th><th>Category</th><th class="r">Qty in hand</th>
-        <th class="r">Reserved</th><th class="r">Available</th>
-        ${editor ? '<th class="r">Stock value</th>' : ''}<th class="c">Actions</th></tr></thead>
+        <th class="r">Reserved</th><th class="r">Available</th><th class="c">Actions</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-    <div class="stk-total"><span>${items.length} item(s)${lowCount ? ` · <span style="color:#e94560">${lowCount} low stock</span>` : ''}</span>
-      ${editor ? `<span>Total stock value: ${fmtRM(totalVal)}</span>` : ''}</div>`;
+    <div class="stk-total"><span>${items.length} item(s)${lowCount ? ` · <span style="color:#e94560">${lowCount} low stock</span>` : ''}</span></div>`;
 }
 function showStockItemReservations(id) {
   document.getElementById('stkSearch').value = '';
@@ -5983,7 +5974,6 @@ function stockHistoryHtml() {
       <td style="white-space:normal;min-width:160px">${stkEsc(it.name || m.name)}</td>
       <td class="c"><span class="stk-type ${m.type}">${label}</span></td>
       <td class="r" style="font-weight:700;color:${q >= 0 ? '#5dfc8d' : '#e94560'}">${q > 0 ? '+' : ''}${stkQty(q)}</td>
-      <td class="r">${fmtRM(m.unitCost)}</td>
       <td class="r">${stkQty(m.balanceAfter)}</td>
       <td>${stkEsc(m.reason || '')}</td>
       <td>${stkEsc(m.ref || '')}</td>
@@ -5995,7 +5985,7 @@ function stockHistoryHtml() {
   }).join('');
   return `<div class="stk-wrap"><table class="stk-table">
       <thead><tr><th>Date</th><th>PN</th><th>Description</th><th class="c">Type</th><th class="r">Qty</th>
-        <th class="r">Cost / unit</th><th class="r">Balance</th><th>Reason</th><th>Reference</th><th>Remarks</th><th>By</th><th></th></tr></thead>
+        <th class="r">Balance</th><th>Reason</th><th>Reference</th><th>Remarks</th><th>By</th><th></th></tr></thead>
       <tbody>${rows}</tbody></table></div>
     <div class="stk-total"><span>${moves.length} movement(s)</span>
       <span>In: ${stkQty(inQ)} · Out: ${stkQty(outQ)}</span></div>`;
@@ -6021,7 +6011,6 @@ function openStockItem(id) {
   document.getElementById('stkLoc').value = it ? it.location || '' : '';
   document.getElementById('stkNotes').value = it ? it.notes || '' : '';
   document.getElementById('stkOpenQty').value = it ? (Number(it.qtyOnHand) || 0) : '';
-  document.getElementById('stkOpenCost').value = it ? (Number(it.unitCost) || 0) : '';
   document.getElementById('stkQtySection').textContent = it ? 'Stock' : 'Opening stock';
   document.getElementById('stkOpenQtyLbl').textContent = it ? 'Qty in hand' : 'Opening qty';
   document.getElementById('stkQtyHint').style.display = it ? '' : 'none';
@@ -6059,16 +6048,11 @@ async function saveStockItem() {
     if (id) {
       const cur = stockData.items[id] || {};
       const qtyRaw = document.getElementById('stkOpenQty').value;
-      const costRaw = document.getElementById('stkOpenCost').value;
       const newQty = qtyRaw === '' ? Number(cur.qtyOnHand) || 0 : parseFloat(qtyRaw);
-      const newCost = costRaw === '' ? Number(cur.unitCost) || 0 : parseFloat(costRaw);
       if (isNaN(newQty) || newQty < 0) { alert('Qty in hand cannot be negative.'); return; }
-      if (isNaN(newCost) || newCost < 0) { alert('Cost per unit cannot be negative.'); return; }
-      const oldCost = Number(cur.unitCost) || 0;
-      const costChanged = Math.abs(newCost - oldCost) >= 0.005;
-      if (costChanged) fields.unitCost = Math.round(newCost * 100) / 100;
       await db.ref(`stock/items/${id}`).update(fields);
-      // Qty change goes through a transaction + history entry, same as Adj
+      // Qty change goes through a transaction + history entry, same as Adj.
+      // The transaction returns the whole item, so any legacy unitCost stays.
       let delta = 0, balance = 0;
       const res = await db.ref(`stock/items/${id}`).transaction(item => {
         if (!item) return item;
@@ -6080,29 +6064,23 @@ async function saveStockItem() {
         balance = newQty;
         return item;
       });
-      if ((res.committed && delta !== 0) || costChanged) {
-        const notes = [];
-        if (costChanged) notes.push(`Cost/unit ${fmtRM(oldCost)} → ${fmtRM(newCost)}`);
+      if (res.committed && delta !== 0) {
         await db.ref('stock/moves').push({
-          itemId: id, pn, name, type: 'adjust', qty: res.committed ? delta : 0,
-          unitCost: costChanged ? Math.round(newCost * 100) / 100 : oldCost, date: isoToday(),
-          ...(costChanged ? { prevUnitCost: oldCost } : {}),
-          reason: 'Correction', ref: '', remark: ['Edited in item details', ...notes].join(' · '),
-          balanceAfter: res.committed && delta !== 0 ? balance : Number(cur.qtyOnHand) || 0,
-          by: stockWho(), at: Date.now(),
+          itemId: id, pn, name, type: 'adjust', qty: delta, date: isoToday(),
+          reason: 'Correction', ref: '', remark: 'Edited in item details',
+          balanceAfter: balance, by: stockWho(), at: Date.now(),
         });
       }
     } else {
       const openQty = parseFloat(document.getElementById('stkOpenQty').value) || 0;
-      const openCost = parseFloat(document.getElementById('stkOpenCost').value) || 0;
       if (openQty < 0) { alert('Opening qty cannot be negative.'); return; }
       const newId = db.ref('stock/items').push().key;
       const updates = {};
-      updates[`stock/items/${newId}`] = { ...fields, qtyOnHand: openQty, unitCost: openCost, createdAt: Date.now() };
+      updates[`stock/items/${newId}`] = { ...fields, qtyOnHand: openQty, createdAt: Date.now() };
       if (openQty > 0) {
         const mid = db.ref('stock/moves').push().key;
         updates[`stock/moves/${mid}`] = {
-          itemId: newId, pn, name, type: 'in', qty: openQty, unitCost: openCost,
+          itemId: newId, pn, name, type: 'in', qty: openQty,
           date: isoToday(), reason: 'Opening balance', ref: '', remark: '',
           balanceAfter: openQty, by: stockWho(), at: Date.now(),
         };
@@ -6149,12 +6127,10 @@ function openStockMove(id, type, resId) {
   document.getElementById('stkMoveType').value = type;
   document.getElementById('stkMoveItemInfo').innerHTML =
     `<span class="stk-pn">${stkEsc(it.pn)}</span> — ${stkEsc(it.name)}<br>
-     <span style="color:#aaa;font-size:12px">In hand: <b style="color:#fff">${stkQty(it.qtyOnHand)} ${stkEsc(it.unit || '')}</b> · Cost/unit: <b style="color:#fff">${fmtRM(it.unitCost)}</b></span>`;
+     <span style="color:#aaa;font-size:12px">In hand: <b style="color:#fff">${stkQty(it.qtyOnHand)} ${stkEsc(it.unit || '')}</b></span>`;
   document.getElementById('stkMoveDate').value = isoToday();
   document.getElementById('stkMoveQty').value = type === 'adjust' ? (Number(it.qtyOnHand) || 0) : '';
   document.getElementById('stkMoveQtyLbl').textContent = type === 'adjust' ? 'Actual qty counted' : 'Quantity';
-  document.getElementById('stkMoveCost').value = type === 'in' ? (Number(it.unitCost) || '') : '';
-  document.getElementById('stkMoveCostRow').style.display = type === 'in' ? '' : 'none';
   document.getElementById('stkMoveReason').innerHTML = STOCK_REASONS[type].map(r => `<option>${r}</option>`).join('');
   document.getElementById('stkMoveRef').value = '';
   document.getElementById('stkMoveRemark').value = '';
@@ -6193,9 +6169,7 @@ async function saveStockMove() {
   if (!it) return;
   const qtyIn = parseFloat(document.getElementById('stkMoveQty').value);
   const date = document.getElementById('stkMoveDate').value || isoToday();
-  const inCost = parseFloat(document.getElementById('stkMoveCost').value);
   if (isNaN(qtyIn) || qtyIn < 0 || (type !== 'adjust' && qtyIn === 0)) { alert('Enter a valid quantity.'); return; }
-  if (type === 'in' && (isNaN(inCost) || inCost < 0)) { alert('Enter the cost per unit.'); return; }
   const cur = Number(it.qtyOnHand) || 0;
   if (type === 'out' && qtyIn > cur &&
       !confirm(`Only ${stkQty(cur)} in hand — taking out ${stkQty(qtyIn)} will make the balance negative.\n\nContinue anyway?`)) return;
@@ -6210,25 +6184,16 @@ async function saveStockMove() {
 
   const btn = document.getElementById('stkMoveSave');
   btn.disabled = true;
-  let delta = 0, moveCost = 0, balance = 0;
+  let delta = 0, balance = 0;
   try {
     // Transaction so two admins updating the same item at once can't lose a movement.
+    // Returning the whole item leaves any legacy unitCost on the record.
     const res = await firebase.database().ref(`stock/items/${id}`).transaction(item => {
       if (!item) return item;
       const q = Number(item.qtyOnHand) || 0;
-      const c = Number(item.unitCost) || 0;
-      if (type === 'in') {
-        delta = qtyIn;
-        moveCost = inCost;
-        const newQty = q + qtyIn;
-        item.unitCost = (q > 0 && newQty > 0) ? Math.round(((q * c + qtyIn * inCost) / newQty) * 100) / 100 : inCost;
-      } else if (type === 'out') {
-        delta = -qtyIn;
-        moveCost = c;
-      } else {
-        delta = qtyIn - q;
-        moveCost = c;
-      }
+      if (type === 'in') delta = qtyIn;
+      else if (type === 'out') delta = -qtyIn;
+      else delta = qtyIn - q;
       item.qtyOnHand = q + delta;
       item.updatedAt = Date.now();
       balance = item.qtyOnHand;
@@ -6237,7 +6202,7 @@ async function saveStockMove() {
     if (!res.committed || !res.snapshot.exists()) throw new Error('Item no longer exists.');
     const moveRef = firebase.database().ref('stock/moves').push();
     const move = {
-      itemId: id, pn: it.pn, name: it.name, type, qty: delta, unitCost: moveCost, date,
+      itemId: id, pn: it.pn, name: it.name, type, qty: delta, date,
       reason: document.getElementById('stkMoveReason').value,
       ref: document.getElementById('stkMoveRef').value.trim(),
       remark: document.getElementById('stkMoveRemark').value.trim(),
@@ -6272,18 +6237,15 @@ async function deleteStockMove(mid) {
   const it = stockData.items[m.itemId];
   if (!it) return;
   const d = Number(m.qty) || 0;
-  const restoreCost = m.prevUnitCost != null;
   const after = (Number(it.qtyOnHand) || 0) - d;
   if (!confirm(`Delete this adjustment?\n\n${it.pn} — ${it.name}\nAdjusted ${d > 0 ? '+' : ''}${stkQty(d)} on ${fmtDate(m.date)} by ${m.by || '?'}\n\n` +
-      `Qty in hand will go from ${stkQty(it.qtyOnHand)} back to ${stkQty(after)}.` +
-      (restoreCost ? `\nCost/unit will go back to ${fmtRM(m.prevUnitCost)}.` : ''))) return;
+      `Qty in hand will go from ${stkQty(it.qtyOnHand)} back to ${stkQty(after)}.`)) return;
   if (after < 0 && !confirm(`This makes the qty in hand negative (${stkQty(after)}). Continue anyway?`)) return;
   const db = firebase.database();
   try {
     const res = await db.ref(`stock/items/${m.itemId}`).transaction(item => {
       if (!item) return item;
       item.qtyOnHand = (Number(item.qtyOnHand) || 0) - d;
-      if (restoreCost) item.unitCost = Number(m.prevUnitCost) || 0;
       item.updatedAt = Date.now();
       return item;
     });
@@ -6305,10 +6267,10 @@ function exportStockCSV() {
   const csv = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   let rows, name;
   if (stockTab === 'history') {
-    rows = [['Date', 'PN', 'Description', 'Type', 'Qty', 'Cost/unit (RM)', 'Balance', 'Reason', 'Reference', 'Remarks', 'By']];
+    rows = [['Date', 'PN', 'Description', 'Type', 'Qty', 'Balance', 'Reason', 'Reference', 'Remarks', 'By']];
     filteredStockMoves().forEach(m => {
       const it = stockData.items[m.itemId] || {};
-      rows.push([m.date, it.pn || m.pn, it.name || m.name, (m.type || '').toUpperCase(), m.qty, (Number(m.unitCost) || 0).toFixed(2),
+      rows.push([m.date, it.pn || m.pn, it.name || m.name, (m.type || '').toUpperCase(), m.qty,
         m.balanceAfter, m.reason, m.ref, m.remark, m.by]);
     });
     name = 'Stock History';
@@ -6327,10 +6289,10 @@ function exportStockCSV() {
     });
     name = 'Stock Inventory';
   } else {
-    rows = [['PN', 'Description', 'Category', 'Unit', 'Qty in hand', 'Reserved', 'Available', 'Cost/unit (RM)', 'Stock value (RM)', 'Min qty', 'Location', 'Notes']];
+    rows = [['PN', 'Description', 'Category', 'Unit', 'Qty in hand', 'Reserved', 'Available', 'Min qty', 'Location', 'Notes']];
     filteredStockItems().forEach(it => {
-      const q = Number(it.qtyOnHand) || 0, c = Number(it.unitCost) || 0, rs = stockReservedQty(it.id);
-      rows.push([it.pn, it.name, it.category, it.unit, q, rs, q - rs, c.toFixed(2), (q * c).toFixed(2), it.minQty || '', it.location, it.notes]);
+      const q = Number(it.qtyOnHand) || 0, rs = stockReservedQty(it.id);
+      rows.push([it.pn, it.name, it.category, it.unit, q, rs, q - rs, it.minQty || '', it.location, it.notes]);
     });
     name = 'Stock Inventory';
   }

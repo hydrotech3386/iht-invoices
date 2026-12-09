@@ -1309,7 +1309,7 @@
     <div class="form-2col">
       <div class="form-row"><label>Part Number (PN) *</label><input id="stkPn" autocomplete="off"></div>
       <div class="form-row"><label>Category</label>
-        <input id="stkCat" list="stkCatList" placeholder="Pump / Box Product / Spare Part">
+        <input id="stkCat" list="stkCatList" placeholder="Pump / Motor / Box Product / Spare Part">
         <datalist id="stkCatList"></datalist>
       </div>
     </div>
@@ -7052,7 +7052,7 @@ function renderCommissionPage() {
 //  Older items and movements may still carry unitCost (movements may also have
 //  prevUnitCost). Those fields are left in Firebase and are not read or written.
 // =====================================================================
-const STOCK_CATEGORIES = ['Pump', 'Box Product', 'Spare Part'];
+const STOCK_CATEGORIES = ['Pump', 'Motor', 'Box Product', 'Spare Part'];
 const STOCK_REASONS = {
   in:  ['Purchase', 'Return from customer', 'Return from service job', 'Other'],
   out: ['Sale (invoice)', 'Service job', 'Warranty replacement', 'Damaged / write-off', 'Other'],

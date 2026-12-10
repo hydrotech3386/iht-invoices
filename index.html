@@ -2935,11 +2935,11 @@ function openCostModal(id) {
      <div class="adj-info-row"><span style="color:#aaa;min-width:80px">Amount</span><span>${fmtRM(totalPayable(inv))}</span></div>`;
   const list = document.getElementById('costItemsList');
   list.innerHTML = '';
-  let items = inv.costItems && inv.costItems.length > 0
-    ? inv.costItems
-    : (inv.cost > 0 ? [{desc: '', amount: inv.cost}] : []);
-  items.forEach(item => _addCostItemRow(item.desc || '', item.amount || 0, item.tripId || '', true));
-  if (!items.length) _addCostItemRow('', 0, '');
+  const savedLines = inv.costItems && inv.costItems.length > 0 ? inv.costItems : [];
+  savedLines.forEach(item => _addCostItemRow(item.desc || '', item.amount || 0, item.tripId || '', true));
+  // A blank row, or the old single cost figure, was not a saved line item.
+  // Typing into it this session must be splittable, same as + Add Item.
+  if (!savedLines.length) _addCostItemRow('', inv.cost > 0 ? inv.cost : 0, '');
   const splitBox = document.getElementById('splitCostEnabled');
   if (splitBox) {
     splitBox.checked = false;
@@ -2960,7 +2960,9 @@ function _addCostItemRow(desc, amount, tripId, existing) {
   const row = document.createElement('div');
   row.className = 'cost-item-row';
   if (tripId) row.dataset.tripId = tripId;
-  if (existing) row.dataset.existing = '1';
+  // In memory only. Saved cost items stay {desc, amount}; this marks lines
+  // created during this modal session so a split does not re-share old ones.
+  if (!existing) row.dataset.session = 'new';
   const safeDesc = String(desc).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
   const isShared = tripId ? true : false;
   row.innerHTML = `<input type="text" class="cost-item-desc" placeholder="Description" value="${safeDesc}">` +
@@ -5750,7 +5752,7 @@ function fmtSharePct(part, total) {
 function costModalNewLines() {
   const lines = [];
   document.querySelectorAll('#costItemsList .cost-item-row').forEach(row => {
-    if (row.dataset.existing === '1') return;
+    if (row.dataset.session !== 'new') return;
     const desc = row.querySelector('.cost-item-desc').value.trim();
     const amt = parseFloat(String(row.querySelector('.cost-item-amt').value).replace(/,/g, ''));
     if (!isNaN(amt) && amt > 0) lines.push({ desc, amount: moneyCents(amt) / 100 });

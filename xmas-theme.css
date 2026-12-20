@@ -1,0 +1,98 @@
+/* Temporary Christmas theme. Applied only when html.xmas-theme is set. */
+html.xmas-theme header {
+  background: #B3202A;
+  border-bottom: 2px solid #1E7B45;
+}
+html.xmas-theme .header-brand {
+  border-bottom-color: rgba(255, 255, 255, 0.22);
+}
+html.xmas-theme header h1,
+html.xmas-theme header .sync-status,
+html.xmas-theme header .sync-status span,
+html.xmas-theme header .user-name {
+  color: #fff;
+}
+html.xmas-theme header #buildStamp {
+  color: rgba(255, 255, 255, 0.8) !important;
+}
+html.xmas-theme header .btn-logout {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(0, 0, 0, 0.18);
+}
+
+/* Primary actions only. Forms, inputs, tables, and exports stay unchanged. */
+html.xmas-theme .auth-btn,
+html.xmas-theme .btn-add,
+html.xmas-theme .btn-confirm {
+  background: #1E7B45;
+  color: #fff;
+}
+html.xmas-theme .auth-btn:hover,
+html.xmas-theme .btn-add:hover,
+html.xmas-theme .btn-confirm:hover {
+  background: #186338;
+}
+
+.xmas-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #1E7B45;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.xmas-banner-text {
+  min-width: 0;
+}
+.xmas-banner-dismiss {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  color: #fff;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 8px;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.xmas-snow {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2000;
+  overflow: hidden;
+}
+.xmas-flake {
+  position: absolute;
+  top: -24px;
+  color: #fff;
+  pointer-events: none;
+  user-select: none;
+  animation-name: xmas-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  text-shadow: 0 0 4px rgba(255, 255, 255, 0.35);
+}
+@keyframes xmas-fall {
+  0% { transform: translate3d(0, -10px, 0); }
+  100% { transform: translate3d(18px, 110vh, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-snow { display: none !important; }
+}
+
+@media (max-width: 768px) {
+  .xmas-banner {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+}

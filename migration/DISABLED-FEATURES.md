@@ -5,19 +5,15 @@ every signed-in browser could read. The apps no longer read, write or store thos
 rules deny them to everyone. Each feature shows *"Temporarily disabled until moved to a
 server-side Cloud Function"* and has a `// TODO:` in the code.
 
+In the Invoice Tracker only Telegram is still off. The rest is back: see [Restored](#restored).
+
 ## Invoice Tracker
 
 | Feature | What to use meanwhile |
 |---|---|
 | Telegram messages (new invoice, payment, comment, requests, stock, overdue summary, backup reminder) | The in-app 🔔 Notification Centre still gets all of them |
 | Connect Telegram, and the Test buttons in Users | Management/admin can still type their own chat ID in ⚙ Profile |
-| Scan Invoice — Auto Fill | Type the invoice in |
-| Rescan Invoice Image for Notes | Type the notes in |
-| Cost import from PDF | Import Excel or CSV, or type the lines in |
-| Google Places in 🔍 Find and the map search | OpenStreetMap search still works; or paste coordinates from Google Maps |
-| AI city lookup in 🔍 Find | Map pin, or enter km |
-| AI route estimate for stops without a location | Set a pin 📍 for an exact route, or enter km |
-| Bot token, Claude key and Google key boxes in Users | None: keys belong in Functions secrets |
+| Bot token, Claude key and Google key boxes in Users | Removed for good: keys belong on the server, in `functions/.env` |
 
 ## Salesman Claim
 
@@ -31,9 +27,22 @@ server-side Cloud Function"* and has a `// TODO:` in the code.
 
 | Feature | Now |
 |---|---|
-| "Request to change" device in ⚙ Profile | Staff ask Management, who unlinks the device in Users. The rules let people write only `activeSession`, `lastNotifRead`, `linkedDesktop` and `linkedMobile` on their own record. |
-| Entering your own Telegram chat ID | Management/admin only, for the same reason |
-| Register / request access | Removed. An administrator creates accounts. |
+| Entering your own Telegram chat ID | Management/admin only. The rules let people write only `activeSession`, `lastNotifRead`, `linkedDesktop` and `linkedMobile` on their own record. |
+
+## Restored
+
+The three Cloud Functions are in `functions/ai.js`. They check the sign-in and role on every call and
+read `ANTHROPIC_API_KEY` and `GOOGLE_MAPS_API_KEY` from `functions/.env`. No key reaches the browser.
+
+| Invoice Tracker feature | Now |
+|---|---|
+| Scan Invoice — Auto Fill, and Rescan Invoice Image for Notes | `scanInvoice` (Account). Takes PDFs as well as photos. |
+| Cost import from PDF | `scanCostPdf` (Management, Admin) |
+| Google Places in 🔍 Find and the map search | `routeLookup`, mode `places` (Management, Admin) |
+| AI city lookup in 🔍 Find | `routeLookup`, mode `aiCity` |
+| AI route estimate for stops without a location | `routeLookup`, mode `aiRoute` |
+| "Request to change" device in ⚙ Profile | Stored in `/deviceRequests/{uid}`. Staff can write only their own request; Management/Admin approve or reject it in Users. |
+| Register / request access | Creates a login and a `/staff` record that the rules accept only as `pending`. It gives no access until Management/Admin activate it in Users. |
 
 ## Still working
 
@@ -42,9 +51,7 @@ server-side Cloud Function"* and has a `// TODO:` in the code.
 The daily Telegram payment reminder is retired and removed. The monthly overdue email
 (`monthlyOverdueEmail`) covers outstanding payments.
 
-## Bringing them back
+## Bringing the rest back
 
-Put the keys in Functions secrets (`defineSecret`), never in `appSettings`. Suggested functions:
-`sendTelegram`, `readInvoice`, `readCostPdf`, `lookupPlace`, `readReceipt`. The Salesman Claim
-prompts and review screens are still in its `index.html`; the Invoice Tracker prompts are in git
-history, in the commit before this change (`24795f7`).
+Keep the keys on the server, never in `appSettings`. Suggested functions: `sendTelegram`,
+`readReceipt`. The Salesman Claim prompts and review screens are still in its `index.html`.

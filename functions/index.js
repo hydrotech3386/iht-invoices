@@ -360,3 +360,6 @@ exports.sendPasswordReset = onRequest(
     res.status(200).json({ ok: true });
   }
 );
+
+// Invoice scanning, PDF cost import, Google Places and AI lookups
+Object.assign(exports, require('./ai'));

@@ -13,6 +13,8 @@ iht_test_data_*.json
 # Dependencies, secrets and backups
 node_modules/
 .env
+.env.*
+!.env.example
 *.bak
 
 # Migration input/output: real staff emails, full database exports, rollback mappings.

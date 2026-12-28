@@ -1,10 +1,11 @@
 {
   "name": "iht-invoices-tests",
-  "description": "Rules, migration and reset email tests. They only ever talk to the local Firebase emulators.",
+  "description": "Rules, migration, AI function and reset email tests. They only ever talk to the local Firebase emulators.",
   "private": true,
   "engines": { "node": ">=20" },
   "scripts": {
-    "test": "npm run test:rules && npm run test:reset",
+    "test": "npm run test:rules && npm run test:ai && npm run test:reset",
+    "test:ai": "cd .. && firebase emulators:exec --project demo-iht-invoices --only auth,database \"node --test tests/ai.test.js\"",
     "test:reset": "node run-reset-tests.js",
     "test:rules": "cd .. && firebase emulators:exec --project demo-iht-invoices --only auth,database \"node --test --test-concurrency=1 tests/rules.test.js tests/migration.test.js\""
   },

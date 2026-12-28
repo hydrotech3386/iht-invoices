@@ -1,0 +1,181 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "staff": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin)$/i)",
+      "$uid": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && auth.uid === $uid",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin)$/i)",
+        "role": {
+          ".validate": "newData.isString() && newData.val().matches(/^(management|admin|account|salesman|staff|pending|suspended)$/)"
+        },
+        "passwordHash": {
+          ".validate": false
+        },
+        "activeSession": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().length <= 64"
+        },
+        "lastNotifRead": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
+          ".validate": "newData.isNumber()"
+        },
+        "linkedDesktop": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['id'])",
+          "id": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "label": {
+            ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z ]{0,40}$/)"
+          },
+          "linkedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "linkedMobile": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['id'])",
+          "id": {
+            ".validate": "newData.isString() && newData.val().length <= 64"
+          },
+          "label": {
+            ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z ]{0,40}$/)"
+          },
+          "linkedAt": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "invoices": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)"
+    },
+    "salesmanClaims": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin)$/i)",
+      "$uid": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid"
+      }
+    },
+    "salesmanLists": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+      ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)"
+    },
+    "stock": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+      "items": {
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "moves": {
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "reservations": {
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)"
+      }
+    },
+    "appSettings": {
+      "sites": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "commAdjustments": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "commSchemes": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "handlingFees": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "transportRate": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "transportMin": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "transportCache": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "lastBackupReminder": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "overdueSummary": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "overdueEmailLastRun": {
+        ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account)$/i)"
+      },
+      "telegramBotToken": {
+        ".read": false,
+        ".write": false
+      },
+      "claudeApiKey": {
+        ".read": false,
+        ".write": false
+      },
+      "googleApiKey": {
+        ".read": false,
+        ".write": false
+      },
+      "$other": {
+        ".read": false,
+        ".write": false
+      }
+    },
+    "notificationLog": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i)",
+      ".indexOn": [
+        "timestamp"
+      ],
+      "$id": {
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && !data.exists() && newData.exists()"
+      }
+    },
+    "invoiceUsers": {
+      ".read": false,
+      ".write": false
+    },
+    "secrets": {
+      ".read": false,
+      ".write": false
+    },
+    "invoiceNotifications": {
+      ".read": false,
+      ".write": false
+    },
+    "users": {
+      ".read": false,
+      ".write": false
+    },
+    "schedule": {
+      ".read": false,
+      ".write": false
+    },
+    "requests": {
+      ".read": false,
+      ".write": false
+    },
+    "notifications": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

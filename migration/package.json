@@ -1,0 +1,13 @@
+{
+  "name": "iht-invoices-migration",
+  "description": "One-off migration of invoiceUsers to Firebase Auth + /staff/{uid}. Run locally, never deployed.",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dry-run": "node migrate.js --csv staff.csv"
+  },
+  "dependencies": {
+    "csv-parse": "^5.6.0",
+    "firebase-admin": "^13.0.0"
+  }
+}

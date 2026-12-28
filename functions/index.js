@@ -140,7 +140,7 @@ exports.monthlyOverdueEmail = onSchedule(
     const db = getDatabase();
     const [invSnap, usersSnap] = await Promise.all([
       db.ref('invoices').once('value'),
-      db.ref('invoiceUsers').once('value'),
+      db.ref('staff').once('value'),
     ]);
     const invState = invSnap.val() || {};
     const invoices = Object.values(invState.invoices || {});
@@ -151,7 +151,7 @@ exports.monthlyOverdueEmail = onSchedule(
     const cc = new Set();
     users.forEach(u => {
       const role = String(u.role || '').toLowerCase();
-      const email = String(u.email || u.username || '').trim();
+      const email = String(u.email || '').trim();
       if (!isEmail(email)) return;
       if (role === 'salesman' && u.salesman) (smEmails[u.salesman] = smEmails[u.salesman] || []).push(email);
       if (CC_ROLES.includes(role)) cc.add(email);

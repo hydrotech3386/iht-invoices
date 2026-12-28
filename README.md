@@ -1,0 +1,64 @@
+# IHT Invoice Tracker
+
+Single-page app (`index.html`) on GitHub Pages, backed by the `iht-invoices` Firebase project.
+The [Salesman Claim app](https://github.com/hydrotech3386/iht-salesman-claim) uses the same
+project, accounts and rules.
+
+**This repo is public.** Never commit customer data, staff details, exports, keys or passwords.
+
+## Signing in
+
+Firebase Email/Password. After sign-in the app reads `/staff/{auth.uid}`; the role there
+decides what the person can do, and `database.rules.json` enforces it.
+
+| Role | Access |
+|---|---|
+| `management`, `admin` | Everything, including `/staff` and reading all salesman claims |
+| `account` | Invoices, payments, stock, shared settings |
+| `salesman` | Shown own invoices, own claims, stock reservations |
+| `staff` | Views invoices and can comment; own claims |
+| `pending`, `suspended` | Refused |
+
+There is no self-registration. An administrator creates accounts with the
+[migration script](migration/README.md) or in the Firebase Console (add the user under
+Authentication, then add `/staff/{uid}` with `name`, `email`, `role`, and `salesman` for salesmen).
+Staff set their own password with **Forgot password?**.
+
+A sign-in lasts until the browser tab is closed.
+
+**Known limit:** all invoices are one database node that every active staff member can read and
+write (comments are saved into it). The "own invoices only" view for salesmen is a display
+filter, not a security rule, until that node is split per invoice.
+
+## Temporarily disabled features
+
+Features that needed an API key or bot token in the browser are off until they move to Cloud
+Functions: see [migration/DISABLED-FEATURES.md](migration/DISABLED-FEATURES.md).
+
+## Local testing
+
+Needs Node 20+, the Firebase CLI and Java 21. Everything runs on the local emulators under the
+`demo-iht-invoices` project; nothing contacts the live one.
+
+```sh
+cd migration && npm install && cd ../tests && npm install
+npm test                       # rules + migration script
+```
+
+To open the app against the emulators:
+
+```sh
+firebase emulators:start --project demo-iht-invoices --only auth,database
+python3 -m http.server 8000    # then open http://localhost:8000/?emulator=1
+```
+
+`?emulator=1` works only on `localhost` / `127.0.0.1`. Other ports: `&authPort=…&dbPort=…`.
+
+## Deploying
+
+- **App:** GitHub Pages serves `main`.
+- **Rules:** `firebase deploy --only database`. Do this only at the step given in
+  [migration/README.md](migration/README.md); too early and everyone is locked out.
+- **Functions:** `firebase deploy --only functions`.
+
+A plain `firebase deploy` now publishes the rules as well. Always use `--only`.

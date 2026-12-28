@@ -9,3 +9,20 @@ firebase-debug.log
 # Invoice dumps in the same category that the patterns above do not match.
 *_combined.json
 iht_test_data_*.json
+
+# Dependencies, secrets and backups
+node_modules/
+.env
+*.bak
+
+# Migration input/output: real staff emails, full database exports, rollback mappings.
+migration/backups/
+migration/mappings/
+migration/*.csv
+!migration/staff-example.csv
+migration/*mapping*.json
+rtdb-pre-*.json
+
+# Local screenshots and emulator dumps
+screenshots/
+emulator-data/

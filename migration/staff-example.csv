@@ -1,0 +1,7 @@
+name,email,role,salesman,legacyId,telegramChatId
+Example Manager,manager@example.com,management,,legacy-mgmt-001,
+Example Admin,admin@example.com,admin,,legacy-admin-001,
+Example Account,account@example.com,account,,legacy-acct-001,
+Example Salesman One,salesman1@example.com,salesman,Salesman One,legacy-sales-001,100000001
+Example Salesman Two,salesman2@example.com,salesman,Salesman Two,legacy-sales-002,
+Example New Hire,newhire@example.com,staff,,,

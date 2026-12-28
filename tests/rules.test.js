@@ -6,8 +6,9 @@ const { admin, reset, signUp, signInAnonymously, canRead, canWrite, canUpdate } 
 const SECRETS = ['appSettings/claudeApiKey', 'appSettings/telegramBotToken', 'appSettings/googleApiKey'];
 const SETTINGS = ['sites', 'commAdjustments', 'commSchemes', 'handlingFees', 'transportRate', 'transportMin',
                   'transportCache', 'lastBackupReminder', 'overdueSummary', 'overdueEmailLastRun'];
+// invoiceUsers was deleted and has no rule of its own; it must stay closed by default.
 const LOCKED = ['invoiceUsers', 'secrets', 'invoiceNotifications', 'users', 'schedule', 'requests', 'notifications',
-                'resetThrottle', 'resetThrottle/_global'];
+                'resetThrottle', 'resetThrottle/_global', 'telegramThrottle', 'telegramThrottle/someone'];
 const EVERYTHING = ['', 'invoices', 'staff', 'salesmanClaims', 'salesmanLists', 'stock', 'notificationLog',
                     'appSettings', 'appSettings/sites', ...SECRETS, ...LOCKED];
 const u = {};

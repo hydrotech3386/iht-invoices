@@ -535,6 +535,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -1528,7 +1529,7 @@
 const STORAGE_KEY = 'hydrotech_invoices_v1';
 
 // Bumped on every deploy. Shown in the header so a user can read back which build they have.
-const APP_BUILD = '2026.12.28.0100';
+const APP_BUILD = '2026.12.28.0200';
 let session      = null;
 let sessionWatchInterval = null;
 let commentsId   = null;
@@ -1559,12 +1560,52 @@ function canViewCost() { return !!session; }
 function canCost()     { return canEditCost(); } // kept for any remaining refs
 
 // ---- Telegram ----
-// TODO: move to a server-side Cloud Function that holds the bot token and looks up
-// chat IDs in /staff itself. Until then no Telegram message is sent from the browser;
-// every caller also writes to notificationLog, so in-app notifications still work.
-// The call sites are kept so the Cloud Function can be wired in here.
-function notifyRoles(roles, text) {}
-function notifySalesman(salesman, text) {}
+// Sent by the telegramSend Cloud Function, which holds the bot token and works out from the
+// event who gets the message (TG_EVENTS in functions/index.js). A new event must be added there.
+const TG_MAX_TEXT = 4096;
+function callFunction(name, data) {
+  return firebase.app().functions('asia-southeast1').httpsCallable(name)(data).then(r => r.data);
+}
+// Fire-and-forget: a Telegram problem must never get in the way of saving.
+function sendTelegramAlert(data) {
+  try {
+    if (data.text.length > TG_MAX_TEXT) data.text = data.text.slice(0, TG_MAX_TEXT - 1) + '…';
+    callFunction('telegramSend', data).catch(e => console.warn('Telegram alert not sent:', e && e.code));
+  } catch (e) { console.warn('Telegram alert not sent:', e && e.message); }
+}
+function notifyRoles(event, text) { sendTelegramAlert({ event, text }); }
+function notifySalesman(event, salesman, text) { if (salesman) sendTelegramAlert({ event, salesman, text }); }
+
+async function testTelegramNotif(btn) {
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const r = await callFunction('telegramTest', { target: 'management' });
+    alert(!r.sent && !r.failed ? 'No management users have a Telegram Chat ID configured.'
+      : `Test notification sent to ${r.sent} management user(s).` + (r.failed ? `\n\n${r.failed} failed: ${r.error}` : ''));
+  } catch (e) { alert('Could not send the test: ' + e.message); }
+  btn.disabled = false; btn.textContent = '📨 Test';
+}
+// Send a test message to one user and report Telegram's own answer, so a
+// wrong Chat ID or a bot the user never started shows up as a clear error.
+async function testUserTelegram(fuid, btn) {
+  const u = fuid === session.uid ? session : usersCache[fuid];
+  if (!u) return;
+  const who = u.name || u.email, label = btn.textContent;
+  btn.disabled = true; btn.textContent = '…';
+  try {
+    const r = await callFunction('telegramTest', { target: 'user', uid: fuid });
+    if (r.sent) alert(`Sent to ${who}. ${u === session ? 'Check' : 'Ask them to check'} Telegram.`);
+    else {
+      const d = r.error || 'Unknown error';
+      const hint = /chat not found/i.test(d)
+        ? `\n\nThis user must open ${r.bot || 'the bot'} in Telegram and press START (a different bot does not count). If they already did, the Chat ID is wrong — get it again from @userinfobot.`
+        : /blocked/i.test(d) ? '\n\nThis user has blocked the bot. They need to unblock it in Telegram.'
+        : /unauthorized/i.test(d) ? '\n\nThe bot token on the server is invalid.' : '';
+      alert(`The message to ${who} was not sent:\n${d}${hint}`);
+    }
+  } catch (e) { alert('Could not send the test: ' + e.message); }
+  btn.disabled = false; btn.textContent = label;
+}
 
 // ---- Notification Centre ----
 function logNotification(text, { roles = [], salesman = null, invoiceId = null } = {}) {
@@ -1683,7 +1724,7 @@ async function checkOverdueReminders() {
       `Total outstanding: <b>${fmtRM(total)}</b>\n\n` +
       lines.join('\n') +
       `\n\nNext summary in ${OVERDUE_SUMMARY_EVERY_DAYS} days.`;
-    notifySalesman(sm, msg);
+    // In-app only: the monthly overdue email covers this
     logNotification(msg, { salesman: sm });
   }
 }
@@ -1701,7 +1742,7 @@ async function checkMonthlyBackupReminder() {
     `🔔 <b>Monthly Backup Reminder</b>\n\n` +
     `Please download a backup of the Invoice Tracker data for <b>${monthLabel}</b>.\n\n` +
     `Tap <b>⬇ Backup</b> in the app to save a copy.`;
-  notifyRoles(['management'], msg);
+  notifyRoles('backupReminder', msg);
   logNotification(msg, { roles: ['management'] });
 }
 // ---- Device binding ----
@@ -2056,6 +2097,7 @@ function initFirebase() {
     if (emu) {
       firebase.auth().useEmulator('http://127.0.0.1:' + emu.authPort, { disableWarnings: true });
       firebase.database().useEmulator('127.0.0.1', emu.dbPort);
+      firebase.app().functions('asia-southeast1').useEmulator('127.0.0.1', 5001);
     }
     fbRef = firebase.database().ref('invoices');
     usersRef = firebase.database().ref('staff');
@@ -2665,7 +2707,7 @@ function saveInvoice() {
   const notifMsg = isNew
     ? `📄 <b>New Invoice Added</b>\n\nInvoice: <b>${data.invoiceNo}</b>\nCustomer: ${data.customer}\nAmount: <b>${invAmt}</b>\nAgent: ${data.salesman||'—'}\nBy: ${session.name||session.email}`
     : `✏ <b>Invoice Updated</b>\n\nInvoice: <b>${data.invoiceNo}</b>\nCustomer: ${data.customer}\nAmount: <b>${invAmt}</b>\nBy: ${session.name||session.email}`;
-  notifyRoles(['admin'], notifMsg);
+  notifyRoles(isNew ? 'invoiceAdded' : 'invoiceUpdated', notifMsg);
   logNotification(notifMsg, { roles: ['admin'], invoiceId: data.id });
   // Notify salesman
   // Salesman: in-app only (Telegram turned off 2026-12-04 to reduce noise)
@@ -2800,7 +2842,7 @@ function addPayment() {
     (paid >= tp ? `Status: ✅ <b>Fully Paid</b>` : `Balance: <b>${fmtRM(bal)}</b>`) +
     `\nBy: ${session.name||session.email}`;
   // Salesman: in-app only via logNotification below (Telegram turned off 2026-12-04)
-  notifyRoles(['admin', 'account'], payMsg);
+  notifyRoles('paymentRecorded', payMsg);
   logNotification(payMsg, { roles: ['admin', 'account'], salesman: inv.salesman, invoiceId: inv.id });
 }
 function deletePayment(invId, idx) {
@@ -6859,7 +6901,7 @@ function sweepExpiredReservations() {
         if (!res.committed) return;
         firebase.database().ref(`stock/reservations/${id}`).update({ closedAt: Date.now(), closedBy: 'system (hold expired)' }).catch(() => {});
         const msg = `⌛ <b>Stock Reservation Expired</b>\n\n${r.pn} — ${r.name}\nQty: ${r.qty}\nRequired: ${fmtDate(r.dateRequired)} · held until ${fmtDate(resHoldUntil(r))}\n\nThe item was not collected and is now open. Reserve again if still needed.`;
-        notifySalesman(r.salesman, msg);
+        notifySalesman('reservationExpired', r.salesman, msg);
         logNotification(msg, { salesman: r.salesman });
       }).catch(() => {});
   });
@@ -7104,7 +7146,7 @@ async function saveStockRes() {
     await firebase.database().ref('stock/reservations').push(rec);
     const msg = `📌 <b>Stock Reserved</b>\n\n${rec.pn} — ${rec.name}\nQty: ${stkQty(qty)} ${it.unit || ''}\nBy: ${salesman}\nDate required: ${fmtDate(dateRequired)}\nHeld until: ${fmtDate(rec.holdUntil)}` +
       (rec.customer ? `\nCustomer: ${rec.customer}` : '') + (rec.remark ? `\nRemarks: ${rec.remark}` : '');
-    notifyRoles(['account', 'admin'], msg);
+    notifyRoles('stockReserved', msg);
     logNotification(msg, { roles: ['account', 'admin'] });
     closeStockRes();
     alert(`Reserved. Account and Admin have been notified.\n\nPlease collect by ${fmtDate(rec.holdUntil)}.`);
@@ -7120,7 +7162,7 @@ async function cancelStockRes(resId) {
     await firebase.database().ref(`stock/reservations/${resId}`).update({ status: 'cancelled', closedAt: Date.now(), closedBy: stockWho() });
     if (r.salesman !== stockMyName()) {
       const msg = `❌ <b>Stock Reservation Cancelled</b>\n\n${r.pn} — ${r.name}\nQty: ${stkQty(r.qty)}\nCancelled by: ${stockWho()}`;
-      notifySalesman(r.salesman, msg);
+      notifySalesman('reservationCancelled', r.salesman, msg);
       logNotification(msg, { salesman: r.salesman });
     }
   } catch (e) { stockErr(e); }
@@ -7275,7 +7317,7 @@ async function deleteStockItem() {
     await firebase.database().ref().update(upd);
     activeRes.forEach(([, r]) => {
       const msg = `❌ <b>Stock Reservation Cancelled</b>\n\n${it.pn} — ${it.name}\nQty: ${stkQty(r.qty)}\nReason: item removed from stock list by ${stockWho()}`;
-      notifySalesman(r.salesman, msg);
+      notifySalesman('reservationCancelled', r.salesman, msg);
       logNotification(msg, { salesman: r.salesman });
     });
     closeStockItem();
@@ -7385,7 +7427,7 @@ async function saveStockMove() {
     await firebase.database().ref().update(upd);
     if (resv) {
       const msg = `✅ <b>Reserved Stock Collected</b>\n\n${it.pn} — ${it.name}\nQty out: ${stkQty(qtyIn)}\nReserved by: ${resv.salesman}\nRecorded by: ${stockWho()} on ${fmtDate(date)}`;
-      notifySalesman(resv.salesman, msg);
+      notifySalesman('reservationCollected', resv.salesman, msg);
       logNotification(msg, { salesman: resv.salesman });
     }
     closeStockMove();
@@ -7782,7 +7824,7 @@ async function submitCostReviewRequest() {
     renderList();
     closeCostReviewRequest();
     const adjMsg = `💰 <b>Cost Review Request</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nBy: ${session.name||session.email}\nReason: ${reason}`;
-    notifyRoles(['admin', 'management'], adjMsg);
+    notifyRoles('costReviewRequest', adjMsg);
     logNotification(adjMsg, { roles: ['admin', 'management'], invoiceId: inv.id });
   } catch(e) {
     alert('Error: ' + e.message);
@@ -8031,7 +8073,7 @@ async function submitDateAdjRequest() {
     const adjMsg = isEdit
       ? `📅 <b>Date Adj Request Updated</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nRequested Date: ${requestedDate}\nBy: ${session.name||session.email}\nReason: ${reason}`
       : `📅 <b>New Date Adj Request</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nRequested Date: ${requestedDate}\nBy: ${session.name||session.email}\nReason: ${reason}`;
-    notifyRoles(['management'], adjMsg);
+    notifyRoles(isEdit ? 'dateAdjUpdated' : 'dateAdjNew', adjMsg);
     logNotification(adjMsg, { roles: ['management'], invoiceId: inv.id });
   } catch(e) {
     alert('Upload failed: ' + e.message);
@@ -8188,7 +8230,8 @@ function renderUserMgmt() {
          </div>`
       : (exempt ? `<div style="font-size:10px;color:#5dfc8d;margin-top:4px">✓ Any device</div>` : '');
     const tgCell = u.telegramChatId
-      ? `<div style="margin-top:4px;font-size:11px;font-weight:400"><span style="color:#5dfc8d">✈ Telegram ${escHtml(u.telegramChatId)}</span></div>`
+      ? `<div style="margin-top:4px;font-size:11px;font-weight:400"><span style="color:#5dfc8d">✈ Telegram ${escHtml(u.telegramChatId)}</span>
+           <button onclick="testUserTelegram('${fuid}',this)" style="margin-left:4px;font-size:10px;padding:1px 6px;background:#1a6fa8;border:none;color:#fff;border-radius:3px;cursor:pointer">Test</button></div>`
       : `<div style="margin-top:4px;font-size:11px;font-weight:400;color:#e94560">✈ No Telegram Chat ID — gets in-app only</div>`;
     return `<tr>
       <td style="font-weight:600;color:#fff">${escHtml(u.name||'—')}${isSelf?' <span class="self-badge">YOU</span>':''}<br><span style="font-size:11px;color:#555;font-weight:400">${escHtml(u.email)}</span>${tgCell}</td>
@@ -8214,8 +8257,15 @@ function renderUserMgmt() {
   }).join('');
 
   const botSection = canManageUsers() ? `
+    <div style="margin-bottom:16px;padding:12px;background:#0f3460;border-radius:8px;border:1px solid #1a3a5c">
+      <div style="font-size:11px;color:#aaa;font-weight:600;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">✈ Telegram Alerts</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span style="flex:1;min-width:180px;font-size:12px;color:#aaa">Send a test message to all management users with a Chat ID.</span>
+        <button onclick="testTelegramNotif(this)" style="background:#1a6fa8;border:none;color:#fff;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px;font-weight:600;white-space:nowrap">📨 Test</button>
+      </div>
+    </div>
     <div style="margin-bottom:16px;padding:12px;background:#0f3460;border-radius:8px;border:1px solid #1a3a5c;font-size:12px;color:#aaa;line-height:1.6">
-      <b style="color:#f39c12">Telegram messages, invoice / PDF scanning and Google distance lookup</b><br>
+      <b style="color:#f39c12">Invoice / PDF scanning and Google distance lookup</b><br>
       ${DISABLED_NOTICE}. API keys are no longer entered or stored in this app.
     </div>
     <div style="margin-bottom:16px;padding:12px;background:#0f3460;border-radius:8px;border:1px solid #1a3a5c;font-size:12px;color:#aaa;line-height:1.6">
@@ -8420,22 +8470,28 @@ async function openProfileModal() {
     <div style="background:#0d1628;border-radius:7px;padding:4px 12px;margin-bottom:10px">${deviceRows}</div>
     <div class="section-divider">Telegram Notifications</div>
     <div style="background:#0d1628;border-radius:7px;padding:10px 12px;margin-bottom:10px">
-      <div style="font-size:12px;color:#f39c12;line-height:1.5">${DISABLED_NOTICE}.<br>
-        <span style="color:#7f97b3">You still get every notification inside the app (🔔).</span></div>
+      <div style="font-size:12px;line-height:1.5">${session.telegramChatId
+        ? `<span style="color:#5dfc8d">✅ Alerts go to your Telegram</span>
+           <button onclick="testUserTelegram(session.uid,this)" style="margin-left:6px;font-size:11px;padding:2px 8px;background:#1a6fa8;border:none;color:#fff;border-radius:4px;cursor:pointer">Send me a test</button>`
+        : `<span style="color:#f39c12">No Telegram Chat ID saved — you only get notifications inside the app (🔔).</span>${
+            canManageUsers() ? '' : '<br><span style="color:#7f97b3">Contact admin to add yours.</span>'}`}</div>
     </div>
     ${canManageUsers() ? `<div class="form-row">
-      <label>Your Telegram Chat ID (kept for when Telegram is back)</label>
+      <label>Your Telegram Chat ID</label>
       <input type="text" id="myTelegramId" placeholder="e.g. 123456789"
         value="${escHtml(session.telegramChatId)}" inputmode="numeric">
-    </div>` : ''}`;
+    </div>
+    <p style="font-size:12px;color:#7f97b3;margin-top:6px;line-height:1.5">
+      Open Telegram → search <b style="color:#4fc3f7">@userinfobot</b> → press Start. It replies with your ID number.
+      Also open the company's alert bot and press Start, or it cannot message you.
+    </p>` : ''}`;
   document.getElementById('profileSaveBtn').style.display = canManageUsers() ? '' : 'none';
 }
 function closeProfileModal() {
   document.getElementById('profileBg').classList.remove('open');
 }
 
-// TODO: the "Connect Telegram" button needs the bot token — move it to a server-side
-// Cloud Function. The rules let only management/admin write telegramChatId.
+// The rules let only management/admin write telegramChatId.
 async function saveMyTelegram() {
   if (!canManageUsers()) return;
   const chatId = document.getElementById('myTelegramId').value.trim() || null;
@@ -8444,7 +8500,7 @@ async function saveMyTelegram() {
   } catch (e) { alert('Could not save: ' + e.message); return; }
   session.telegramChatId = chatId;
   closeProfileModal();
-  alert(chatId ? 'Telegram Chat ID saved.' : 'Telegram Chat ID cleared.');
+  alert(chatId ? 'Telegram Chat ID saved. You will now receive notifications.' : 'Telegram Chat ID cleared.');
 }
 
 // ---- Invoice Detail Popup ----
@@ -8702,7 +8758,7 @@ function addComment() {
   persistComments(inv);
   // Notify all roles (management, admin, account)
   const cmtMsg = `💬 <b>New Comment</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nBy: ${session.name||session.email} (${session.role})\n\n"${text}"`;
-  notifyRoles(['management', 'admin', 'account'], cmtMsg);
+  notifyRoles('comment', cmtMsg);
   logNotification(cmtMsg, { roles: ['management', 'admin', 'account'], invoiceId: inv.id });
 }
 

@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
-const { onRequest } = require('firebase-functions/v2/https');
+const { onRequest, onCall, HttpsError } = require('firebase-functions/v2/https');
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
@@ -360,3 +360,202 @@ exports.sendPasswordReset = onRequest(
     res.status(200).json({ ok: true });
   }
 );
+
+// =====================================================================
+//  Telegram alerts — callables used by the web app
+//    telegramSend  { event, text, salesman? }                    -> { sent, failed }
+//    telegramTest  { target: 'user', uid } | { target: 'management' }
+//                                        -> { sent, failed, error?, bot? }
+//
+//  The bot token (TELEGRAM_BOT_TOKEN in functions/.env) never leaves the server and the browser
+//  never names a chat id: recipients are looked up in /staff from the event.
+//  The browser supplies the message text it also puts in the Notification Centre, so the text is
+//  limited to the event's own heading, and everything except <b> and <i> is escaped.
+//  Never log the token, chat ids or message text.
+//
+//  There is no event for the salesman overdue summary: monthlyOverdueEmail covers it.
+// =====================================================================
+const STAFF_ROLES = ['management', 'admin', 'account', 'salesman', 'staff'];
+const STOCK_EDITORS = ['management', 'admin', 'account'];
+const TG_MAX_TEXT = 4096;             // Telegram's own limit
+const TG_MAX_PER_MINUTE = 30;         // per caller; opening Stock can expire several reservations at once
+const TG_WINDOW_MS = 60 * 1000;
+
+// from: roles that can do this in the app. to: roles that get the alert.
+// toSalesman: goes to the salesman named in the call instead.
+// The sender is left out unless includeSender is set.
+const TG_EVENTS = {
+  invoiceAdded:       { heading: '📄 <b>New Invoice Added</b>',      from: ['account'], to: ['admin'] },
+  invoiceUpdated:     { heading: '✏ <b>Invoice Updated</b>',         from: ['account'], to: ['admin'] },
+  paymentRecorded:    { heading: '💰 <b>Payment Recorded</b>',       from: ['admin', 'account'], to: ['admin', 'account'] },
+  stockReserved:      { heading: '📌 <b>Stock Reserved</b>',         from: [...STOCK_EDITORS, 'salesman'], to: ['account', 'admin'] },
+  costReviewRequest:  { heading: '💰 <b>Cost Review Request</b>',    from: ['salesman'], to: ['admin', 'management'] },
+  dateAdjNew:         { heading: '📅 <b>New Date Adj Request</b>',   from: ['salesman'], to: ['management'] },
+  dateAdjUpdated:     { heading: '📅 <b>Date Adj Request Updated</b>', from: ['salesman'], to: ['management'] },
+  comment:            { heading: '💬 <b>New Comment</b>',            from: STAFF_ROLES, to: ['management', 'admin', 'account'] },
+  backupReminder:     { heading: '🔔 <b>Monthly Backup Reminder</b>', from: ['management'], to: ['management'], includeSender: true },
+  // Written by whoever opens Stock first after the hold date, often the salesman themselves
+  reservationExpired:   { heading: '⌛ <b>Stock Reservation Expired</b>',   from: [...STOCK_EDITORS, 'salesman'], toSalesman: true },
+  reservationCancelled: { heading: '❌ <b>Stock Reservation Cancelled</b>', from: STOCK_EDITORS, toSalesman: true },
+  reservationCollected: { heading: '✅ <b>Reserved Stock Collected</b>',    from: STOCK_EDITORS, toSalesman: true },
+};
+const TG_CALL_OPTIONS = { region: 'asia-southeast1', memory: '256MiB', timeoutSeconds: 60, maxInstances: 5 };
+
+const tgInvalid = msg => new HttpsError('invalid-argument', msg);
+const tgDenied = () => new HttpsError('permission-denied', 'Not allowed.');
+const roleOf = u => String((u && u.role) || '').toLowerCase();
+const chatIdOf = u => String((u && u.telegramChatId) || '').trim();
+const isActiveStaff = u => STAFF_ROLES.includes(roleOf(u));
+
+// Signed in with a real account and an active /staff record. Returns { uid, staff, role }.
+async function requireActiveStaff(request) {
+  if (!request.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const { uid, token } = request.auth;
+  if (!token.firebase || token.firebase.sign_in_provider === 'anonymous') throw tgDenied();
+  const staff = (await getDatabase().ref(`staff/${uid}`).once('value')).val();
+  if (!isActiveStaff(staff)) throw tgDenied();
+  return { uid, staff, role: roleOf(staff) };
+}
+
+// Input is a flat object of strings with known names only, so a chat id cannot be passed in any form.
+function requireFields(data, allowed) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw tgInvalid('Missing input.');
+  for (const [key, value] of Object.entries(data)) {
+    if (!allowed.includes(key)) throw tgInvalid('Unexpected field. Chat ids are not accepted.');
+    if (typeof value !== 'string') throw tgInvalid(`${key} must be text.`);
+  }
+}
+
+// Fixed one-minute window in /telegramThrottle/{uid}, which clients cannot read or write.
+async function countTelegramCall(uid) {
+  const now = Date.now();
+  let allowed = false;
+  // Always returns a value, for the same reason as takeResetSlot.
+  const { committed } = await getDatabase().ref(`telegramThrottle/${uid}`).transaction(cur => {
+    const w = cur && now - cur.windowStart < TG_WINDOW_MS ? cur : { windowStart: now, count: 0 };
+    allowed = w.count < TG_MAX_PER_MINUTE;
+    return allowed ? { windowStart: w.windowStart, count: w.count + 1 } : w;
+  });
+  if (!committed || !allowed) throw new HttpsError('resource-exhausted', 'Too many Telegram messages. Try again in a minute.');
+}
+
+// Escapes everything except well-formed <b> and <i> pairs. A stray or repeated tag (typed by a user)
+// is shown as text, because Telegram refuses the whole message when tags do not match.
+function telegramHtml(text) {
+  const parts = text.split(/(<\/?[bi]>)/);
+  const open = [];                                  // indexes of tags still waiting for their end tag
+  const out = parts.map((part, i) => {
+    const m = part.match(/^<(\/?)([bi])>$/);
+    if (!m) return esc(part);
+    if (!m[1]) {
+      if (open.some(j => parts[j] === part)) return esc(part);
+      open.push(i);
+      return part;
+    }
+    if (!open.length || parts[open[open.length - 1]] !== `<${m[2]}>`) return esc(part);
+    open.pop();
+    return part;
+  });
+  open.forEach(i => { out[i] = esc(parts[i]); });
+  return out.join('');
+}
+
+// In the emulator only a local stand-in is ever contacted (TELEGRAM_API_BASE), never Telegram itself.
+const telegramApiBase = () =>
+  process.env.FUNCTIONS_EMULATOR === 'true' ? process.env.TELEGRAM_API_BASE : 'https://api.telegram.org';
+
+// Request URLs contain the token, so nothing from an error is shown or logged before this.
+function cleanTelegramError(e) {
+  let msg = String((e && e.message) || e);
+  if (process.env.TELEGRAM_BOT_TOKEN) msg = msg.split(process.env.TELEGRAM_BOT_TOKEN).join('[token]');
+  return msg.replace(/https?:\/\/\S+/g, '[url]').replace(/\d{6,}:[A-Za-z0-9_-]{20,}/g, '[token]')
+    .replace(/-?\d{5,}/g, '[number]').slice(0, 200);
+}
+
+// Resolves to Telegram's reply, or { ok: false, description }. Never throws.
+async function telegramApi(method, body) {
+  if (!process.env.TELEGRAM_BOT_TOKEN) return { ok: false, description: 'The bot token is not set on the server.' };
+  if (!telegramApiBase()) return { ok: false, description: 'TELEGRAM_API_BASE is not set (emulator).' };
+  try {
+    const res = await fetch(`${telegramApiBase()}/bot${process.env.TELEGRAM_BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+      signal: AbortSignal.timeout(15000),
+    });
+    const reply = await res.json();
+    if (reply && reply.ok === true) return reply;
+    return { ok: false, description: cleanTelegramError((reply && reply.description) || `HTTP ${res.status}`) };
+  } catch (e) {
+    return { ok: false, description: 'Could not reach Telegram: ' + cleanTelegramError(e) };
+  }
+}
+
+// One message per chat id. Returns { sent, failed, error? } where error is the first refusal.
+async function sendToChats(label, chatIds, html) {
+  const replies = await Promise.all([...new Set(chatIds)].map(id =>
+    telegramApi('sendMessage', { chat_id: id, text: html, parse_mode: 'HTML' })));
+  const refused = replies.filter(r => !r.ok);
+  const result = { sent: replies.length - refused.length, failed: refused.length };
+  console.log(`Telegram ${label}: ${result.sent} sent, ${result.failed} failed`);
+  if (refused.length) {
+    result.error = refused[0].description;
+    console.warn(`Telegram ${label}: ${result.error}`);
+  }
+  return result;
+}
+
+exports.telegramSend = onCall(TG_CALL_OPTIONS, async request => {
+  const caller = await requireActiveStaff(request);
+  requireFields(request.data, ['event', 'text', 'salesman']);
+  const { event, text, salesman } = request.data;
+  if (!event || !Object.hasOwn(TG_EVENTS, event)) throw tgInvalid('Unknown event.');
+  const rule = TG_EVENTS[event];
+  if (!rule.from.includes(caller.role)) throw tgDenied();
+  if (!text || !text.startsWith(rule.heading + '\n')) throw tgInvalid('The text does not match the event.');
+  if (text.length > TG_MAX_TEXT) throw tgInvalid(`The text is longer than ${TG_MAX_TEXT} characters.`);
+  if (rule.toSalesman ? !salesman : salesman !== undefined) throw tgInvalid('salesman is for stock reservation events only.');
+  await countTelegramCall(caller.uid);
+
+  const staff = Object.values((await getDatabase().ref('staff').once('value')).val() || {})
+    .filter(u => isActiveStaff(u) && chatIdOf(u));
+  let chatIds = staff
+    .filter(u => rule.toSalesman ? u.salesman === salesman : rule.to.includes(roleOf(u)))
+    .map(chatIdOf);
+  // By chat id, not uid: the sender may have a second account with the same Telegram
+  if (!rule.toSalesman && !rule.includeSender) chatIds = chatIds.filter(id => id !== chatIdOf(caller.staff));
+  // The caller's uid makes a misused alert traceable
+  const { sent, failed } = await sendToChats(`${event} by ${caller.uid}`, chatIds, telegramHtml(text));
+  return { sent, failed };
+});
+
+// Anyone may test their own chat id. The other tests are for the people who manage users.
+exports.telegramTest = onCall(TG_CALL_OPTIONS, async request => {
+  const caller = await requireActiveStaff(request);
+  requireFields(request.data, ['target', 'uid']);
+  const { target, uid } = request.data;
+  const manager = ['management', 'admin'].includes(caller.role);
+
+  if (target === 'management' && uid === undefined) {
+    if (!manager) throw tgDenied();
+    await countTelegramCall(caller.uid);
+    const staff = Object.values((await getDatabase().ref('staff').once('value')).val() || {});
+    return sendToChats('test to management',
+      staff.filter(u => roleOf(u) === 'management' && chatIdOf(u)).map(chatIdOf),
+      `✅ <b>Test Notification</b>\n\nTelegram notifications are working correctly.\n\nSent by: ${esc(caller.staff.name || caller.staff.email)}`);
+  }
+  if (target === 'user' && uid && uid.length <= 128 && !/[.#$[\]/\x00-\x1f\x7f]/.test(uid)) {
+    if (!manager && uid !== caller.uid) throw tgDenied();
+    await countTelegramCall(caller.uid);
+    const user = (await getDatabase().ref(`staff/${uid}`).once('value')).val();
+    if (!chatIdOf(user)) throw new HttpsError('failed-precondition', 'This user has no Telegram Chat ID saved.');
+    const result = await sendToChats('test to one user', [chatIdOf(user)],
+      `✅ Test from Invoice Tracker for ${esc(user.name || user.email)}. Telegram notifications are working.`);
+    if (/chat not found/i.test(result.error || '')) {
+      const me = await telegramApi('getMe');        // so the user can be told which bot to start
+      if (me.ok && me.result && me.result.username) result.bot = '@' + me.result.username;
+    }
+    return result;
+  }
+  throw tgInvalid('Unknown test target.');
+});

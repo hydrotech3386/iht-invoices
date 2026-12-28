@@ -36,9 +36,17 @@ A sign-in lasts until the browser tab is closed.
 write (comments are saved into it). The "own invoices only" view for salesmen is a display
 filter, not a security rule, until that node is split per invoice.
 
+## Telegram alerts
+
+The app calls the `telegramSend` function with an event name and the message text. The function checks
+that the caller's role may trigger that event, looks up the recipients' `telegramChatId` in `/staff`,
+and sends with the bot token from `functions/.env`. The token and chat ids are never accepted from or
+returned to the app. `telegramTest` is behind the Test buttons. Limit: 30 calls a minute per person
+(`/telegramThrottle`). To add an alert, add its event to `TG_EVENTS` in `functions/index.js` first.
+
 ## Temporarily disabled features
 
-Features that needed an API key or bot token in the browser are off until they move to Cloud
+Features that needed the Claude or Google API key in the browser are off until they move to Cloud
 Functions: see [migration/DISABLED-FEATURES.md](migration/DISABLED-FEATURES.md).
 
 ## Local testing
@@ -48,7 +56,7 @@ Needs Node 20+, the Firebase CLI and Java 21. Everything runs on the local emula
 
 ```sh
 cd functions && npm ci && cd ../migration && npm install && cd ../tests && npm install
-npm test                       # rules + migration script + reset email
+npm test                       # rules + migration script + reset email + Telegram
 ```
 
 To open the app against the emulators:
@@ -59,6 +67,9 @@ export DATABASE_URL=https://demo-iht-invoices-default-rtdb.firebaseio.com
 firebase emulators:start --project demo-iht-invoices --only auth,database,functions
 python3 -m http.server 8000    # then open http://localhost:8000/?emulator=1
 ```
+
+Telegram is never contacted from the emulator: messages go to `TELEGRAM_API_BASE` (a local stand-in,
+with any `TELEGRAM_BOT_TOKEN`), or nowhere if it is not set.
 
 In the emulator reset emails are never sent: each one is added to the `RESET_MAIL_CAPTURE` file. To
 follow its link locally, open `reset.html` on your own server with the same parameters plus `&emulator=1`.
@@ -72,6 +83,7 @@ follow its link locally, open `reset.html` on your own server with the same para
   [migration/README.md](migration/README.md); too early and everyone is locked out.
 - **Functions:** `firebase deploy --only functions`. `sendPasswordReset` must be live **before** the app
   that calls it, or **Forgot password?** shows an error. On its own:
-  `firebase deploy --only functions:sendPasswordReset`.
+  `firebase deploy --only functions:sendPasswordReset`. Telegram alerts need `TELEGRAM_BOT_TOKEN` in
+  `functions/.env` when deploying.
 
 A plain `firebase deploy` now publishes the rules as well. Always use `--only`.

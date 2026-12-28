@@ -149,15 +149,15 @@
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && !data.exists() && newData.exists()"
       }
     },
-    "invoiceUsers": {
-      ".read": false,
-      ".write": false
-    },
     "secrets": {
       ".read": false,
       ".write": false
     },
     "resetThrottle": {
+      ".read": false,
+      ".write": false
+    },
+    "telegramThrottle": {
       ".read": false,
       ".write": false
     },

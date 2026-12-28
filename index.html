@@ -495,6 +495,12 @@
   /* Invoice Scanner */
   .btn-scan{background:#8e44ad;color:#fff;border:none;border-radius:6px;padding:10px 14px;font-size:13px;font-weight:600;cursor:pointer;width:100%;margin-bottom:14px;display:flex;align-items:center;justify-content:center;gap:7px;transition:background .15s}
   .btn-scan:hover{background:#7d3c98}
+  .scan-overlay{position:fixed;inset:0;background:rgba(0,0,0,.88);z-index:300;display:flex;flex-direction:column;align-items:center;justify-content:center;visibility:hidden;opacity:0;transition:opacity .2s;pointer-events:none}
+  .scan-overlay.open{visibility:visible;opacity:1;pointer-events:auto}
+  .scan-spinner{width:48px;height:48px;border:4px solid #333;border-top-color:#8e44ad;border-radius:50%;animation:spin .8s linear infinite;margin-bottom:16px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .scan-preview{width:130px;height:130px;object-fit:cover;border-radius:8px;margin-bottom:14px;border:2px solid #8e44ad;display:none}
+  .scan-status{color:#e0e0e0;font-size:14px;text-align:center}
 
   /* Mobile */
   @media(max-width:768px){
@@ -535,6 +541,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-functions-compat.js"></script>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -558,7 +565,25 @@
       <div class="auth-error" id="loginError"></div>
       <button class="auth-btn" onclick="loginAsync()">Sign In</button>
       <span class="auth-link" id="forgotLink" onclick="openForgotPassword()">Forgot password?</span>
-      <p class="auth-note">Need an account? Contact your administrator.</p>
+      <span class="auth-link" onclick="showPanel('register')">New user? Register →</span>
+    </div>
+    <!-- Register Panel -->
+    <div class="auth-panel" id="panel-register">
+      <h2>👤 Create Account</h2>
+      <p class="auth-sub">Request access to Invoice Tracker</p>
+      <input class="auth-input" type="text" id="regName" placeholder="Your name"
+        autocomplete="name">
+      <input class="auth-input" type="email" id="regEmail" placeholder="Email address"
+        autocomplete="email" autocapitalize="none">
+      <input class="auth-input" type="password" id="regPass" placeholder="Password (min 8 chars)"
+        autocomplete="new-password">
+      <input class="auth-input" type="password" id="regConfirm" placeholder="Confirm password"
+        autocomplete="new-password"
+        onkeydown="if(event.key==='Enter')registerAsync()">
+      <div class="auth-error" id="regError"></div>
+      <div class="auth-msg" id="regMsg"></div>
+      <button class="auth-btn" id="regBtn" onclick="registerAsync()">Register</button>
+      <span class="auth-link" onclick="showPanel('login')">← Back to sign in</span>
     </div>
     <!-- Forgot Password Panel -->
     <div class="auth-panel" id="panel-forgot">
@@ -1528,7 +1553,7 @@
 const STORAGE_KEY = 'hydrotech_invoices_v1';
 
 // Bumped on every deploy. Shown in the header so a user can read back which build they have.
-const APP_BUILD = '2026.12.28.0100';
+const APP_BUILD = '2026.12.28.0400';
 let session      = null;
 let sessionWatchInterval = null;
 let commentsId   = null;
@@ -1543,10 +1568,6 @@ let noCostFilter = false;   // admin/management: only invoices with no cost reco
 const SETTING_KEYS = ['sites', 'commAdjustments', 'commSchemes', 'handlingFees',
                       'transportRate', 'transportMin', 'transportCache'];
 let appSettings  = {};
-const DISABLED_NOTICE = 'Temporarily disabled until moved to a server-side Cloud Function';
-function featureDisabled(name, alternative) {
-  alert(`${name}: ${DISABLED_NOTICE}.` + (alternative ? `\n\n${alternative}` : ''));
-}
 let lastNotifRead  = 0;          // timestamp of last notification the user read
 let notifSubRef    = null;       // Firebase listener for badge
 let cachedNotifs   = [];         // last 50 notifications from Firebase
@@ -1559,12 +1580,52 @@ function canViewCost() { return !!session; }
 function canCost()     { return canEditCost(); } // kept for any remaining refs
 
 // ---- Telegram ----
-// TODO: move to a server-side Cloud Function that holds the bot token and looks up
-// chat IDs in /staff itself. Until then no Telegram message is sent from the browser;
-// every caller also writes to notificationLog, so in-app notifications still work.
-// The call sites are kept so the Cloud Function can be wired in here.
-function notifyRoles(roles, text) {}
-function notifySalesman(salesman, text) {}
+// Sent by the telegramSend Cloud Function, which holds the bot token and works out from the
+// event who gets the message (TG_EVENTS in functions/index.js). A new event must be added there.
+const TG_MAX_TEXT = 4096;
+function callFunction(name, data) {
+  return firebase.app().functions(FN_REGION).httpsCallable(name)(data).then(r => r.data);
+}
+// Fire-and-forget: a Telegram problem must never get in the way of saving.
+function sendTelegramAlert(data) {
+  try {
+    if (data.text.length > TG_MAX_TEXT) data.text = data.text.slice(0, TG_MAX_TEXT - 1) + '…';
+    callFunction('telegramSend', data).catch(e => console.warn('Telegram alert not sent:', e && e.code));
+  } catch (e) { console.warn('Telegram alert not sent:', e && e.message); }
+}
+function notifyRoles(event, text) { sendTelegramAlert({ event, text }); }
+function notifySalesman(event, salesman, text) { if (salesman) sendTelegramAlert({ event, salesman, text }); }
+
+async function testTelegramNotif(btn) {
+  btn.disabled = true; btn.textContent = 'Sending…';
+  try {
+    const r = await callFunction('telegramTest', { target: 'management' });
+    alert(!r.sent && !r.failed ? 'No management users have a Telegram Chat ID configured.'
+      : `Test notification sent to ${r.sent} management user(s).` + (r.failed ? `\n\n${r.failed} failed: ${r.error}` : ''));
+  } catch (e) { alert('Could not send the test: ' + e.message); }
+  btn.disabled = false; btn.textContent = '📨 Test';
+}
+// Send a test message to one user and report Telegram's own answer, so a
+// wrong Chat ID or a bot the user never started shows up as a clear error.
+async function testUserTelegram(fuid, btn) {
+  const u = fuid === session.uid ? session : usersCache[fuid];
+  if (!u) return;
+  const who = u.name || u.email, label = btn.textContent;
+  btn.disabled = true; btn.textContent = '…';
+  try {
+    const r = await callFunction('telegramTest', { target: 'user', uid: fuid });
+    if (r.sent) alert(`Sent to ${who}. ${u === session ? 'Check' : 'Ask them to check'} Telegram.`);
+    else {
+      const d = r.error || 'Unknown error';
+      const hint = /chat not found/i.test(d)
+        ? `\n\nThis user must open ${r.bot || 'the bot'} in Telegram and press START (a different bot does not count). If they already did, the Chat ID is wrong — get it again from @userinfobot.`
+        : /blocked/i.test(d) ? '\n\nThis user has blocked the bot. They need to unblock it in Telegram.'
+        : /unauthorized/i.test(d) ? '\n\nThe bot token on the server is invalid.' : '';
+      alert(`The message to ${who} was not sent:\n${d}${hint}`);
+    }
+  } catch (e) { alert('Could not send the test: ' + e.message); }
+  btn.disabled = false; btn.textContent = label;
+}
 
 // ---- Notification Centre ----
 function logNotification(text, { roles = [], salesman = null, invoiceId = null } = {}) {
@@ -1683,7 +1744,7 @@ async function checkOverdueReminders() {
       `Total outstanding: <b>${fmtRM(total)}</b>\n\n` +
       lines.join('\n') +
       `\n\nNext summary in ${OVERDUE_SUMMARY_EVERY_DAYS} days.`;
-    notifySalesman(sm, msg);
+    // In-app only: the monthly overdue email covers this
     logNotification(msg, { salesman: sm });
   }
 }
@@ -1701,7 +1762,7 @@ async function checkMonthlyBackupReminder() {
     `🔔 <b>Monthly Backup Reminder</b>\n\n` +
     `Please download a backup of the Invoice Tracker data for <b>${monthLabel}</b>.\n\n` +
     `Tap <b>⬇ Backup</b> in the app to save a copy.`;
-  notifyRoles(['management'], msg);
+  notifyRoles('backupReminder', msg);
   logNotification(msg, { roles: ['management'] });
 }
 // ---- Device binding ----
@@ -1740,7 +1801,7 @@ function canManageUsers() { return !!session && (session.role === 'management' |
 function showPanel(name) {
   document.querySelectorAll('.auth-panel').forEach(p =>
     p.classList.toggle('active', p.id === 'panel-'+name));
-  const focus = { login:'loginEmail', forgot:'forgotEmail' }[name];
+  const focus = { login:'loginEmail', register:'regName', forgot:'forgotEmail' }[name];
   if (focus) setTimeout(() => document.getElementById(focus).focus(), 80);
 }
 
@@ -1791,6 +1852,9 @@ function authErrorText(err) {
     case 'auth/invalid-email':          return 'That email address is not valid.';
     case 'auth/user-disabled':          return 'This account has been disabled. Contact admin.';
     case 'auth/too-many-requests':      return 'Too many attempts. Wait a few minutes, or reset your password.';
+    case 'auth/email-already-in-use':   return 'Email already registered.';
+    case 'auth/weak-password':          return 'Choose a stronger password.';
+    case 'auth/admin-restricted-operation': return 'Registration is switched off. Contact admin.';
     case 'auth/network-request-failed': return 'No connection. Check your internet and try again.';
     case 'auth/operation-not-allowed':  return 'Email sign-in is not enabled for this project yet. Contact admin.';
   }
@@ -1870,6 +1934,56 @@ function completeLogin(fuid, authUser, staff, devKey, deviceId) {
   sessionStorage.setItem('iht_device_token', deviceToken);
   setSession(fuid, authUser, staff);
 }
+// Tells Management on Telegram. The server takes the name and email from the new staff record.
+// Never throws and waits at most 8 seconds: the account exists whether or not this works.
+async function notifyNewRegistration() {
+  try {
+    await Promise.race([callFunction('telegramSend', { event: 'new_registration' }), new Promise(r => setTimeout(r, 8000))]);
+  } catch (e) { console.warn('Telegram alert not sent:', e && e.code); }
+}
+// Creates the login and a 'pending' staff record. The rules accept no other role here, and a
+// pending person can read nothing until Management or Admin activates them in Users.
+async function registerAsync() {
+  const val = id => document.getElementById(id).value;
+  const name     = val('regName').trim();
+  const email    = val('regEmail').trim().toLowerCase();
+  const password = val('regPass');
+  const errEl = document.getElementById('regError');
+  const msgEl = document.getElementById('regMsg');
+  const btn   = document.getElementById('regBtn');
+  if (loginBusy) return;
+  errEl.textContent = ''; msgEl.textContent = '';
+  if (!name || !email || !password)   { errEl.textContent = 'Fill all fields.'; return; }
+  if (!/^[^<>"]{1,80}$/.test(name))   { errEl.textContent = 'Use a name of up to 80 characters, without < > or ".'; return; }
+  if (password.length < 8)            { errEl.textContent = 'Password must be at least 8 characters.'; return; }
+  if (password !== val('regConfirm')) { errEl.textContent = 'Passwords do not match.'; return; }
+  if (!fbReady) { errEl.textContent = '❌ Firebase not initialised. Please hard-refresh (Ctrl+Shift+R).'; return; }
+  loginBusy = true; btn.disabled = true;
+  try {
+    await signingOut;
+    let cred;
+    try {
+      cred = await firebase.auth().createUserWithEmailAndPassword(email, password);
+    } catch (err) {
+      if (err.code !== 'auth/email-already-in-use') throw err;
+      // The login can exist without a staff record: the person was removed in Users, or the
+      // connection dropped half-way. With the right password they may ask again.
+      cred = await firebase.auth().signInWithEmailAndPassword(email, password).catch(() => { throw err; });
+    }
+    const ref = usersRef.child(cred.user.uid);
+    if ((await fbWithTimeout(ref, 20000)).exists()) { errEl.textContent = 'Email already registered.'; return; }
+    await ref.set({ name, email: cred.user.email, role: 'pending', createdAt: firebase.database.ServerValue.TIMESTAMP });
+    msgEl.textContent = 'Account created! Waiting for admin to activate.';
+    ['regName', 'regEmail', 'regPass', 'regConfirm'].forEach(id => { document.getElementById(id).value = ''; });
+    await notifyNewRegistration();                   // needs the sign-in that ends below
+  } catch (err) {
+    console.warn('Registration failed:', err.code || err.message);
+    errEl.textContent = authErrorText(err);
+  } finally {
+    await firebase.auth().signOut().catch(() => {});
+    loginBusy = false; btn.disabled = false;
+  }
+}
 // Page reload: Firebase still has the signed-in user for this tab. Re-read the staff
 // record so a changed role or a suspension applies straight away.
 async function restoreSession(authUser) {
@@ -1894,6 +2008,7 @@ async function restoreSession(authUser) {
 
 // message: shown on the sign-in screen when the app, not the user, ended the session.
 function logout(message) {
+  stopTelegramConnect();
   if (sessionWatchInterval) { clearInterval(sessionWatchInterval); sessionWatchInterval = null; }
   // Release the session marker only on a normal logout. If another device took over,
   // the marker is that device's, and clearing it would sign it out as well.
@@ -1911,7 +2026,7 @@ function logout(message) {
   if (fbRef) fbRef.off();
   if (notifSubRef) { notifSubRef.off(); notifSubRef = null; }
   if (stockRef) { stockRef.off(); stockRef = null; }
-  cachedNotifs = []; lastNotifRead = 0; appSettings = {}; usersCache = {};
+  cachedNotifs = []; lastNotifRead = 0; appSettings = {}; usersCache = {}; deviceReqs = {};
   // The write above needs the signed-in user, so sign out after it.
   signingOut = release.then(() => fbReady ? firebase.auth().signOut() : null).catch(() => {});
   setSyncStatus('offline');
@@ -2044,10 +2159,12 @@ function emulatorConfig() {
   const q = new URLSearchParams(location.search);
   if (q.get('emulator') !== '1') return null;
   return { authPort: Number(q.get('authPort')) || 9099, dbPort: Number(q.get('dbPort')) || 9000,
+           fnPort: 5001,
            resetUrl: 'http://127.0.0.1:5001/demo-iht-invoices/asia-southeast1/sendPasswordReset',
            app: { apiKey: 'demo-key', projectId: 'demo-iht-invoices',
                   databaseURL: 'https://demo-iht-invoices-default-rtdb.firebaseio.com' } };
 }
+const FN_REGION = 'asia-southeast1';
 let fbReady = false, fbRef = null, usersRef = null;
 function initFirebase() {
   try {
@@ -2056,11 +2173,26 @@ function initFirebase() {
     if (emu) {
       firebase.auth().useEmulator('http://127.0.0.1:' + emu.authPort, { disableWarnings: true });
       firebase.database().useEmulator('127.0.0.1', emu.dbPort);
+      firebase.app().functions(FN_REGION).useEmulator('127.0.0.1', emu.fnPort);
     }
     fbRef = firebase.database().ref('invoices');
     usersRef = firebase.database().ref('staff');
     fbReady = true;
   } catch(e) { console.warn('Firebase init failed', e); }
+}
+// Calls one of our Cloud Functions (functions/ai.js), which hold the API keys.
+// Throws an Error whose message can be shown to the user.
+async function callServerFn(name, data) {
+  try {
+    return (await firebase.app().functions(FN_REGION).httpsCallable(name, { timeout: 65000 })(data)).data;
+  } catch (e) {
+    const code = String(e.code || '').replace('functions/', '');
+    // Without an answer from the function the SDK's message is only the code itself.
+    const noAnswer = !e.message || e.message.toLowerCase().replace(/[_ ]/g, '-') === code;
+    if (!noAnswer) throw new Error(e.message);
+    throw new Error(code === 'deadline-exceeded' ? 'The server took too long. Try again.'
+                                                 : 'Could not reach the server. Check your connection and try again.');
+  }
 }
 function setSyncStatus(s) {
   const dot = document.getElementById('syncDot'), lbl = document.getElementById('syncLabel');
@@ -2665,7 +2797,7 @@ function saveInvoice() {
   const notifMsg = isNew
     ? `📄 <b>New Invoice Added</b>\n\nInvoice: <b>${data.invoiceNo}</b>\nCustomer: ${data.customer}\nAmount: <b>${invAmt}</b>\nAgent: ${data.salesman||'—'}\nBy: ${session.name||session.email}`
     : `✏ <b>Invoice Updated</b>\n\nInvoice: <b>${data.invoiceNo}</b>\nCustomer: ${data.customer}\nAmount: <b>${invAmt}</b>\nBy: ${session.name||session.email}`;
-  notifyRoles(['admin'], notifMsg);
+  notifyRoles(isNew ? 'invoiceAdded' : 'invoiceUpdated', notifMsg);
   logNotification(notifMsg, { roles: ['admin'], invoiceId: data.id });
   // Notify salesman
   // Salesman: in-app only (Telegram turned off 2026-12-04 to reduce noise)
@@ -2800,7 +2932,7 @@ function addPayment() {
     (paid >= tp ? `Status: ✅ <b>Fully Paid</b>` : `Balance: <b>${fmtRM(bal)}</b>`) +
     `\nBy: ${session.name||session.email}`;
   // Salesman: in-app only via logNotification below (Telegram turned off 2026-12-04)
-  notifyRoles(['admin', 'account'], payMsg);
+  notifyRoles('paymentRecorded', payMsg);
   logNotification(payMsg, { roles: ['admin', 'account'], salesman: inv.salesman, invoiceId: inv.id });
 }
 function deletePayment(invId, idx) {
@@ -3886,10 +4018,29 @@ function confirmCostImport() {
   closeCostImport();
 }
 
-// TODO: PDF cost import needs the Claude API key — move it to a server-side Cloud
-// Function that takes the PDF and returns [{ description, amount }].
-function readCostPdf() {
-  showCostImportError(DISABLED_NOTICE + ' (PDF import). Import an Excel or CSV file, or type the lines in.');
+async function readCostPdf(file, gen) {
+  if (file.size > MAX_SCAN_BYTES) {
+    showCostImportError('This PDF is too large to send (over 10 MB).');
+    return;
+  }
+  try {
+    const dataBase64 = await fileToBase64(file);
+    if (gen !== costImportGen) return;
+    const { items } = await callServerFn('scanCostPdf', { mediaType: 'application/pdf', dataBase64 });
+    if (gen !== costImportGen) return;
+    costImport.kind = 'pdf';
+    costImport.layout = 'generic';
+    costImport.items = items.map(it => ({ date: '', po: '', supplier: '', description: it.description, amount: it.amount, checked: true }));
+    costImport.notes = [];
+    costImport.sheetTotal = null;
+    costImport.sheetNames = [];
+    costImport.matchHint = '';
+    document.getElementById('costImportStatus').style.display = 'none';
+    renderCostImport();
+  } catch (e) {
+    if (gen !== costImportGen) return;
+    showCostImportError('Could not read this PDF. ' + (e && e.message ? e.message : 'The request failed.'));
+  }
 }
 
 function closeCostModal() {
@@ -4214,7 +4365,7 @@ async function calculateRouteDistance() {
       }
       hint.textContent = `Finding ${cust}…`;
       const r = await resolveCustomerLocation(cust, m => { hint.textContent = `${cust}: ${m}`; });
-      if (!r) { autoFailed.push(cust + ' — ' + lookupTrace.join('; ')); continue; }
+      if (!r) { autoFailed.push(cust + ' — ' + lookupTraceText().join('; ')); continue; }
       const km = await officeRoadKm(r.lat, r.lng);
       const key = cust.toLowerCase().trim();
       const prev = cache[key] || {};
@@ -4256,9 +4407,28 @@ async function calculateRouteDistance() {
     return;
   }
 
-  // TODO: the AI estimate for stops nothing could locate needs the Claude API key —
-  // move it to a server-side Cloud Function.
-  hint.innerHTML = `⚠ Could not locate <strong>${autoFailed.join(', ')}</strong> automatically. Click 📍 next to each to set it — that gives an exact road route and is remembered for next time — or enter total km manually.<br>AI route estimate: ${DISABLED_NOTICE}.`;
+  // Fallback: AI estimate using city names, for stops nothing could locate
+  const missing = escHtml(autoFailed.join(', '));
+  hint.innerHTML = `⚠ Could not locate <strong>${missing}</strong> automatically. Click 📍 next to each to set it — that gives an exact road route and is remembered for next time. Trying AI estimate meanwhile…`;
+  const cache = getTransportCache();
+  const stops = tripRouteIds.map(id => {
+    const inv = state.invoices.find(i => i.id === id);
+    const cust = inv ? (inv.customer||'') : '';
+    return cache[cust.toLowerCase().trim()]?.city || cust;
+  });
+  const setPins = `Set a map pin (📍) for: <strong>${missing}</strong> — then Calculate Route gives an exact road route with no AI — or enter total km manually.`;
+  try {
+    const { km } = await callServerFn('routeLookup', { mode: 'aiRoute', stops });
+    if (km) {
+      document.getElementById('fTripTotalKm').value = km;
+      hint.textContent = `🤖 AI estimate: ${['Ipoh, Perak', ...stops, 'Ipoh, Perak'].join(' → ')} ≈ ${km} km. Edit if needed.`;
+      updateTripShare();
+    } else {
+      hint.innerHTML = '⚠ AI could not calculate total km. ' + setPins;
+    }
+  } catch(e) {
+    hint.innerHTML = `⚠ AI estimate failed: ${escHtml(e.message)} ${setPins}`;
+  }
 }
 
 // ---- Transport cost calculator ----
@@ -4828,9 +4998,7 @@ const MY_CITIES = [
 ];
 // ---- Shared location lookup ----
 // One cascade used by both the 🔍 Find button and Calculate Route:
-// OpenStreetMap by company name → city embedded in the name.
-// TODO: Google Places (first) and AI city (last) need API keys — move them to a
-// server-side Cloud Function and call it from resolveCustomerLocation / doMapSearch.
+// Google Places → OpenStreetMap by company name → city embedded in the name → AI city.
 // Returns { lat, lng, label, source, approx } or null.
 let lastNominatimError = '';
 async function nominatimLookup(q) {
@@ -4861,16 +5029,35 @@ function cityFromCompanyName(name) {
   return MY_CITIES.find(c => up.includes(c.toUpperCase())) || null;
 }
 
+// Why the last AI lookup failed, so the UI can say more than "AI failed"
+let lastAiError = '';
 // One line per lookup source tried, for the failure message
 let lookupTrace = [];
+
+// Full account of what each lookup source returned, for a failure message
+function lookupTraceText() {
+  const lines = lookupTrace.slice();
+  if (lastAiError) lines.push('AI: ' + lastAiError);
+  return lines;
+}
 
 async function resolveCustomerLocation(name, onProgress) {
   const say = m => { if (onProgress) onProgress(m); };
   if (!name || !name.trim()) return null;
   const q = name.trim();
-  lookupTrace = ['Google Places and AI lookup: ' + DISABLED_NOTICE];
+  lastAiError = '';
+  lookupTrace = [];
 
-  // 1. OpenStreetMap on the full company name
+  // 1. Google Places — most reliable for Malaysian businesses
+  say('searching Google Places…');
+  const g = await googlePlacesSearch(q + ' Malaysia', 1);
+  if (g.results && g.results.length) {
+    const r = g.results[0];
+    return { lat: r.lat, lng: r.lon, label: r.display_name, source: '🗺 Google' };
+  }
+  lookupTrace.push('Google Places: ' + (g.error || 'no match'));
+
+  // 2. OpenStreetMap on the full company name
   say('searching OpenStreetMap…');
   let hits = await nominatimLookup(q + ' Malaysia');
   if (hits.length) {
@@ -4880,7 +5067,7 @@ async function resolveCustomerLocation(name, onProgress) {
   }
   lookupTrace.push('OpenStreetMap: ' + (lastNominatimError || 'no match'));
 
-  // 2. City written into the company name, e.g. "(IPOH)" — city centre only
+  // 3. City written into the company name, e.g. "(IPOH)" — city centre only
   const nameCity = cityFromCompanyName(q);
   if (nameCity) {
     say(`routing to ${nameCity}…`);
@@ -4894,6 +5081,17 @@ async function resolveCustomerLocation(name, onProgress) {
     lookupTrace.push('City in name: none recognised');
   }
 
+  // 4. Ask Claude which city the company is in — city centre only
+  say('asking AI for the city…');
+  try {
+    const { city } = await callServerFn('routeLookup', { mode: 'aiCity', companyName: q });
+    if (!city) { lastAiError = 'AI did not recognise this company'; return null; }
+    hits = await nominatimLookup(city + ', Malaysia');
+    if (hits.length) {
+      return { lat: +hits[0].lat, lng: +hits[0].lon, label: city, source: '🤖 AI', approx: true };
+    }
+    lastAiError = `could not map "${city}" to coordinates`;
+  } catch(e) { lastAiError = e.message; }
   return null;
 }
 
@@ -4935,7 +5133,7 @@ async function lookupDistance() {
     }
   }
 
-  const trace = lookupTrace;
+  const trace = lookupTraceText();
   hintEl.innerHTML = '<div style="color:#f39c12;margin-bottom:4px">Could not determine location:</div>' +
     trace.map(t => `<div style="font-size:10px;color:#c9d8d6;padding-left:8px">• ${String(t).replace(/</g,'&lt;')}</div>`).join('') +
     '<div style="margin-top:5px">Click 📍 and paste the Google Maps coordinates ' +
@@ -5043,13 +5241,23 @@ function isGoogleMapsShortLink(text) {
   return /(?:maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(text || '');
 }
 
+// ---- Google Places, through our own server ----
+// Returns { results: [{ lat, lon, display_name }] } or { error }.
+async function googlePlacesSearch(textQuery, maxResultCount = 6) {
+  try {
+    return await callServerFn('routeLookup', { mode: 'places', textQuery, maxResultCount });
+  } catch(e) { return { error: e.message }; }
+}
+
 function onMapSearchInput() {
   if (_useGoogleMap) return; // Google Autocomplete handles it
   clearTimeout(_mapSearchTimeout);
   _mapSearchTimeout = setTimeout(doMapSearch, 500);
 }
 
+let _mapSearchGen = 0;                      // a slow answer must not replace a newer search
 async function doMapSearch() {
+  const gen = ++_mapSearchGen;
   const q = document.getElementById('mapSearchInput').value.trim();
   const resultsEl = document.getElementById('mapSearchResults');
   if (!q) { resultsEl.style.display = 'none'; return; }
@@ -5072,14 +5280,32 @@ async function doMapSearch() {
     return;
   }
 
-  // ---- Path B: OpenStreetMap (Nominatim) by name ----
+  // ---- Path B: Google Places API (New), through our server ----
+  const g = await googlePlacesSearch(q + ' Malaysia');
+  if (gen !== _mapSearchGen) return;
+  if (g.results && g.results.length) {
+    _mapSearchResults = g.results;
+    resultsEl.innerHTML = _mapSearchResults.map((r, i) => {
+      const display = r.display_name.length > 100 ? r.display_name.substring(0, 100) + '…' : r.display_name;
+      return `<div onclick="selectMapSearchResult(${i})"
+        style="padding:9px 12px;border-bottom:1px solid #1a3a6a;cursor:pointer;font-size:12px;color:#e0e0e0;line-height:1.4"
+        onmouseover="this.style.background='#1a3a6a'" onmouseout="this.style.background=''">
+        🗺 ${escHtml(display)}
+      </div>`;
+    }).join('');
+    return;
+  }
+  const googleErr = g.error || null;
+
+  // ---- Path C: OpenStreetMap (Nominatim) fallback ----
   try {
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q + ' Malaysia')}&format=json&limit=6&countrycodes=my`;
     const resp = await fetch(url, { headers: { 'Accept-Language': 'en' } });
     const data = await resp.json();
+    if (gen !== _mapSearchGen) return;
     _mapSearchResults = data.map(r => ({ lat: parseFloat(r.lat), lon: parseFloat(r.lon), display_name: r.display_name }));
     if (!data.length) {
-      resultsEl.innerHTML = _noResultsHelp();
+      resultsEl.innerHTML = _noResultsHelp(googleErr);
       return;
     }
     resultsEl.innerHTML = data.map((r, i) => {
@@ -5091,14 +5317,16 @@ async function doMapSearch() {
       </div>`;
     }).join('');
   } catch(e) {
-    resultsEl.innerHTML = _noResultsHelp();
+    if (gen === _mapSearchGen) resultsEl.innerHTML = _noResultsHelp(googleErr);
   }
 }
 
 // Shown when no search path found the place — tells the user the always-works route.
-function _noResultsHelp() {
+function _noResultsHelp(googleErr) {
+  const gLine = googleErr
+    ? `<div style="color:#f39c12;margin-bottom:6px">Google Places: ${escHtml(googleErr)}</div>` : '';
   return `<div style="padding:10px 12px;font-size:12px;color:#e0e0e0;line-height:1.6">
-    <div style="color:#888;margin-bottom:6px">Google Places search: ${DISABLED_NOTICE}.</div>
+    ${gLine}
     <div style="color:#888;margin-bottom:6px">Not found by name.</div>
     <strong style="color:#4fc3f7">Always works:</strong> open the place in Google Maps →
     right-click the pin → click the coordinates to copy → paste them in this box.
@@ -6859,7 +7087,7 @@ function sweepExpiredReservations() {
         if (!res.committed) return;
         firebase.database().ref(`stock/reservations/${id}`).update({ closedAt: Date.now(), closedBy: 'system (hold expired)' }).catch(() => {});
         const msg = `⌛ <b>Stock Reservation Expired</b>\n\n${r.pn} — ${r.name}\nQty: ${r.qty}\nRequired: ${fmtDate(r.dateRequired)} · held until ${fmtDate(resHoldUntil(r))}\n\nThe item was not collected and is now open. Reserve again if still needed.`;
-        notifySalesman(r.salesman, msg);
+        notifySalesman('reservationExpired', r.salesman, msg);
         logNotification(msg, { salesman: r.salesman });
       }).catch(() => {});
   });
@@ -7104,7 +7332,7 @@ async function saveStockRes() {
     await firebase.database().ref('stock/reservations').push(rec);
     const msg = `📌 <b>Stock Reserved</b>\n\n${rec.pn} — ${rec.name}\nQty: ${stkQty(qty)} ${it.unit || ''}\nBy: ${salesman}\nDate required: ${fmtDate(dateRequired)}\nHeld until: ${fmtDate(rec.holdUntil)}` +
       (rec.customer ? `\nCustomer: ${rec.customer}` : '') + (rec.remark ? `\nRemarks: ${rec.remark}` : '');
-    notifyRoles(['account', 'admin'], msg);
+    notifyRoles('stockReserved', msg);
     logNotification(msg, { roles: ['account', 'admin'] });
     closeStockRes();
     alert(`Reserved. Account and Admin have been notified.\n\nPlease collect by ${fmtDate(rec.holdUntil)}.`);
@@ -7120,7 +7348,7 @@ async function cancelStockRes(resId) {
     await firebase.database().ref(`stock/reservations/${resId}`).update({ status: 'cancelled', closedAt: Date.now(), closedBy: stockWho() });
     if (r.salesman !== stockMyName()) {
       const msg = `❌ <b>Stock Reservation Cancelled</b>\n\n${r.pn} — ${r.name}\nQty: ${stkQty(r.qty)}\nCancelled by: ${stockWho()}`;
-      notifySalesman(r.salesman, msg);
+      notifySalesman('reservationCancelled', r.salesman, msg);
       logNotification(msg, { salesman: r.salesman });
     }
   } catch (e) { stockErr(e); }
@@ -7275,7 +7503,7 @@ async function deleteStockItem() {
     await firebase.database().ref().update(upd);
     activeRes.forEach(([, r]) => {
       const msg = `❌ <b>Stock Reservation Cancelled</b>\n\n${it.pn} — ${it.name}\nQty: ${stkQty(r.qty)}\nReason: item removed from stock list by ${stockWho()}`;
-      notifySalesman(r.salesman, msg);
+      notifySalesman('reservationCancelled', r.salesman, msg);
       logNotification(msg, { salesman: r.salesman });
     });
     closeStockItem();
@@ -7385,7 +7613,7 @@ async function saveStockMove() {
     await firebase.database().ref().update(upd);
     if (resv) {
       const msg = `✅ <b>Reserved Stock Collected</b>\n\n${it.pn} — ${it.name}\nQty out: ${stkQty(qtyIn)}\nReserved by: ${resv.salesman}\nRecorded by: ${stockWho()} on ${fmtDate(date)}`;
-      notifySalesman(resv.salesman, msg);
+      notifySalesman('reservationCollected', resv.salesman, msg);
       logNotification(msg, { salesman: resv.salesman });
     }
     closeStockMove();
@@ -7782,7 +8010,7 @@ async function submitCostReviewRequest() {
     renderList();
     closeCostReviewRequest();
     const adjMsg = `💰 <b>Cost Review Request</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nBy: ${session.name||session.email}\nReason: ${reason}`;
-    notifyRoles(['admin', 'management'], adjMsg);
+    notifyRoles('costReviewRequest', adjMsg);
     logNotification(adjMsg, { roles: ['admin', 'management'], invoiceId: inv.id });
   } catch(e) {
     alert('Error: ' + e.message);
@@ -8031,7 +8259,7 @@ async function submitDateAdjRequest() {
     const adjMsg = isEdit
       ? `📅 <b>Date Adj Request Updated</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nRequested Date: ${requestedDate}\nBy: ${session.name||session.email}\nReason: ${reason}`
       : `📅 <b>New Date Adj Request</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nRequested Date: ${requestedDate}\nBy: ${session.name||session.email}\nReason: ${reason}`;
-    notifyRoles(['management'], adjMsg);
+    notifyRoles(isEdit ? 'dateAdjUpdated' : 'dateAdjNew', adjMsg);
     logNotification(adjMsg, { roles: ['management'], invoiceId: inv.id });
   } catch(e) {
     alert('Upload failed: ' + e.message);
@@ -8131,13 +8359,17 @@ function removeAdjustment() {
 
 // ---- User Management ----
 let usersCache = {};
+let deviceReqs = {};     // /deviceRequests: { uid: { device: 'mobile' | 'desktop', status, requestedAt } }
+const DEVICE_OF = { linkedMobile: 'mobile', linkedDesktop: 'desktop' };
+const deviceReqRef = () => firebase.database().ref('deviceRequests');
 async function openUserMgmt() {
   if (!canManageUsers()) { alert('Only Management or Admin can manage users.'); return; }
   document.getElementById('userMgmtBg').classList.add('open');
   document.getElementById('userMgmtContent').innerHTML = '<div style="color:#555;text-align:center;padding:24px">Loading...</div>';
   try {
-    const snap = await usersRef.once('value');
+    const [snap, reqSnap] = await Promise.all([usersRef.once('value'), deviceReqRef().once('value')]);
     usersCache = snap.val() || {};
+    deviceReqs = reqSnap.val() || {};
     renderUserMgmt();
   } catch(e) {
     document.getElementById('userMgmtContent').innerHTML = `<div style="color:#e94560;text-align:center;padding:24px">Failed to load users: ${e.message}</div>`;
@@ -8162,9 +8394,9 @@ function renderUserMgmt() {
     const isSelf = fuid === session.uid;
     const smSel = state.salesmen.map(s => `<option value="${s}"${u.salesman===s?' selected':''}>${s}</option>`).join('');
     const mob = u.linkedMobile, dsk = u.linkedDesktop;
-    const req = u.deviceChangeReq;
+    const req = deviceReqs[fuid];
     const devSlot = (dev, type, key) => {
-      const hasPendingReq = req && req.type === key && req.status === 'pending';
+      const hasPendingReq = req && req.device === DEVICE_OF[key] && req.status === 'pending';
       return dev
         ? `<div style="margin-bottom:5px">
              <span style="font-size:11px;color:#4fc3f7;font-weight:600">${type}: ${escHtml(dev.label||'?')}</span>
@@ -8188,7 +8420,8 @@ function renderUserMgmt() {
          </div>`
       : (exempt ? `<div style="font-size:10px;color:#5dfc8d;margin-top:4px">✓ Any device</div>` : '');
     const tgCell = u.telegramChatId
-      ? `<div style="margin-top:4px;font-size:11px;font-weight:400"><span style="color:#5dfc8d">✈ Telegram ${escHtml(u.telegramChatId)}</span></div>`
+      ? `<div style="margin-top:4px;font-size:11px;font-weight:400"><span style="color:#5dfc8d">✈ Telegram ${escHtml(u.telegramChatId)}</span>
+           <button onclick="testUserTelegram('${fuid}',this)" style="margin-left:4px;font-size:10px;padding:1px 6px;background:#1a6fa8;border:none;color:#fff;border-radius:3px;cursor:pointer">Test</button></div>`
       : `<div style="margin-top:4px;font-size:11px;font-weight:400;color:#e94560">✈ No Telegram Chat ID — gets in-app only</div>`;
     return `<tr>
       <td style="font-weight:600;color:#fff">${escHtml(u.name||'—')}${isSelf?' <span class="self-badge">YOU</span>':''}<br><span style="font-size:11px;color:#555;font-weight:400">${escHtml(u.email)}</span>${tgCell}</td>
@@ -8214,12 +8447,15 @@ function renderUserMgmt() {
   }).join('');
 
   const botSection = canManageUsers() ? `
-    <div style="margin-bottom:16px;padding:12px;background:#0f3460;border-radius:8px;border:1px solid #1a3a5c;font-size:12px;color:#aaa;line-height:1.6">
-      <b style="color:#f39c12">Telegram messages, invoice / PDF scanning and Google distance lookup</b><br>
-      ${DISABLED_NOTICE}. API keys are no longer entered or stored in this app.
+    <div style="margin-bottom:16px;padding:12px;background:#0f3460;border-radius:8px;border:1px solid #1a3a5c">
+      <div style="font-size:11px;color:#aaa;font-weight:600;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">✈ Telegram Alerts</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span style="flex:1;min-width:180px;font-size:12px;color:#aaa">Send a test message to all management users with a Chat ID.</span>
+        <button onclick="testTelegramNotif(this)" style="background:#1a6fa8;border:none;color:#fff;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:13px;font-weight:600;white-space:nowrap">📨 Test</button>
+      </div>
     </div>
     <div style="margin-bottom:16px;padding:12px;background:#0f3460;border-radius:8px;border:1px solid #1a3a5c;font-size:12px;color:#aaa;line-height:1.6">
-      New accounts are created by an administrator with the migration script or in the Firebase Console — see migration/README.md.
+      New users can register on the sign-in screen. They are listed here as PENDING and can see nothing until you pick a role and press ✓ Activate. An administrator can also create accounts — see README.md.
     </div>
     <div style="margin-bottom:16px;padding:12px;background:#0f3460;border-radius:8px;border:1px solid #1a3a5c">
       <div style="font-size:11px;color:#aaa;font-weight:600;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px">🤝 Commission Sharing</div>
@@ -8267,26 +8503,25 @@ async function saveUserRole(fuid) {
 async function approveDeviceChange(fuid, devKey) {
   const u = usersCache[fuid];
   if (!confirm(`Approve device change for "${u.name||u.email}"?\nTheir linked ${devKey==='linkedMobile'?'mobile':'desktop'} will be removed and they can link a new one on next login.`)) return;
-  await usersRef.child(fuid).update({ [devKey]: null, deviceChangeReq: null });
-  usersCache[fuid] = { ...usersCache[fuid], [devKey]: null, deviceChangeReq: null };
+  await firebase.database().ref().update({ [`staff/${fuid}/${devKey}`]: null, [`deviceRequests/${fuid}`]: null });
+  usersCache[fuid] = { ...usersCache[fuid], [devKey]: null };
+  delete deviceReqs[fuid];
   renderUserMgmt();
   checkDevReqBadge();
 }
 async function rejectDeviceChange(fuid) {
-  const u = usersCache[fuid];
-  const req = u.deviceChangeReq;
-  if (!req) return;
-  await usersRef.child(fuid).update({ deviceChangeReq: { ...req, status: 'rejected' } });
-  usersCache[fuid].deviceChangeReq = { ...req, status: 'rejected' };
+  if (!deviceReqs[fuid]) return;
+  await deviceReqRef().child(fuid).update({ status: 'rejected' });
+  deviceReqs[fuid].status = 'rejected';
   renderUserMgmt();
   checkDevReqBadge();
 }
 async function checkDevReqBadge() {
   if (!session || (session.role !== 'management' && session.role !== 'admin')) return;
   try {
-    const snap = await usersRef.once('value');
+    const [snap, reqSnap] = await Promise.all([usersRef.once('value'), deviceReqRef().once('value')]);
     const users = snap.val() || {};
-    const devCount = Object.values(users).filter(u => u.deviceChangeReq && u.deviceChangeReq.status === 'pending').length;
+    const devCount = Object.values(reqSnap.val() || {}).filter(r => r.status === 'pending').length;
     const regCount = Object.values(users).filter(u => u.role === 'pending').length;
     const count = devCount + regCount;
     const badge = document.getElementById('devReqBadge');
@@ -8297,9 +8532,13 @@ async function removeDeviceLink(fuid, devKey) {
   const u = usersCache[fuid];
   const typeName = devKey === 'linkedMobile' ? 'mobile' : 'desktop';
   if (!confirm(`Remove ${typeName} device link for "${u.name||u.email}"?\nThey can link a new ${typeName} device on their next login from that device.`)) return;
-  await usersRef.child(fuid).update({ [devKey]: null });
+  // Unlinking also settles a request to change that same device.
+  const settles = deviceReqs[fuid] && deviceReqs[fuid].device === DEVICE_OF[devKey];
+  await firebase.database().ref().update({ [`staff/${fuid}/${devKey}`]: null, ...(settles ? { [`deviceRequests/${fuid}`]: null } : {}) });
   usersCache[fuid] = { ...usersCache[fuid], [devKey]: null };
+  if (settles) delete deviceReqs[fuid];
   renderUserMgmt();
+  checkDevReqBadge();
 }
 async function toggleDeviceExempt(fuid, exempt) {
   await usersRef.child(fuid).update({ deviceBindingExempt: exempt || null });
@@ -8309,9 +8548,10 @@ async function toggleDeviceExempt(fuid, exempt) {
 async function deleteUser(fuid) {
   const u = usersCache[fuid];
   if (!confirm(`Remove user "${u.name||u.email}"? They lose access to this app straight away. Their sign-in itself can be deleted in the Firebase Console.`)) return;
-  delete usersCache[fuid];
-  await usersRef.child(fuid).remove();
+  delete usersCache[fuid]; delete deviceReqs[fuid];
+  await firebase.database().ref().update({ [`staff/${fuid}`]: null, [`deviceRequests/${fuid}`]: null });
   renderUserMgmt();
+  checkDevReqBadge();
 }
 
 // ---- Backup / Restore ----
@@ -8388,8 +8628,10 @@ async function openProfileModal() {
   if (!session) return;
   document.getElementById('profileBg').classList.add('open');
   document.getElementById('profileContent').innerHTML = '<div style="color:#555;text-align:center;padding:16px">Loading...</div>';
-  const snap = await usersRef.child(session.uid).once('value');
+  const [snap, reqSnap] = await Promise.all([
+    usersRef.child(session.uid).once('value'), deviceReqRef().child(session.uid).once('value')]);
   const userData = snap.val() || {};
+  const req = reqSnap.val();
   const myDeviceId = getDeviceId();
   const slots = [
     { key: 'linkedMobile', label: '📱 Mobile', dev: userData.linkedMobile },
@@ -8397,7 +8639,19 @@ async function openProfileModal() {
   ];
   const deviceRows = slots.map(s => {
     const isThis = s.dev && s.dev.id === myDeviceId;
-    const reqHtml = s.dev ? `<span style="margin-left:auto;font-size:11px;color:#7f97b3">To change it, ask Management to unlink it</span>` : '';
+    const reqPending = req && req.device === DEVICE_OF[s.key] && req.status === 'pending';
+    const reqRejected = req && req.device === DEVICE_OF[s.key] && req.status === 'rejected';
+    let reqHtml = '';
+    if (s.dev) {
+      if (reqPending) {
+        reqHtml = `<span style="color:#f39c12;font-size:11px;margin-left:auto">⏳ Pending admin approval</span>`;
+      } else if (reqRejected) {
+        reqHtml = `<span style="color:#e94560;font-size:11px;margin-left:auto">✕ Rejected</span>
+          <button onclick="requestDeviceChange('${s.key}')" style="font-size:11px;padding:2px 8px;background:#1a3a1a;border:1px solid #27ae60;color:#5dfc8d;border-radius:4px;cursor:pointer">Re-request</button>`;
+      } else {
+        reqHtml = `<button onclick="requestDeviceChange('${s.key}')" style="margin-left:auto;font-size:11px;padding:2px 8px;background:#1a1a2e;border:1px solid #555;color:#aaa;border-radius:4px;cursor:pointer">Request to change</button>`;
+      }
+    }
     return `<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #0f3460;flex-wrap:wrap">
       <span style="font-size:12px;color:#aaa;min-width:110px">${s.label}</span>
       ${s.dev
@@ -8419,32 +8673,139 @@ async function openProfileModal() {
     <div class="section-divider">Linked Devices</div>
     <div style="background:#0d1628;border-radius:7px;padding:4px 12px;margin-bottom:10px">${deviceRows}</div>
     <div class="section-divider">Telegram Notifications</div>
-    <div style="background:#0d1628;border-radius:7px;padding:10px 12px;margin-bottom:10px">
-      <div style="font-size:12px;color:#f39c12;line-height:1.5">${DISABLED_NOTICE}.<br>
-        <span style="color:#7f97b3">You still get every notification inside the app (🔔).</span></div>
+    <div id="tgConnectBox" style="background:#0d1628;border-radius:7px;padding:10px 12px;margin-bottom:10px">
+      <div id="tgConnectStatus" style="font-size:13px;margin-bottom:8px">${telegramStatusHtml()}</div>
+      <div id="tgConnectAction"><span style="color:#7f97b3;font-size:12px">Loading…</span></div>
     </div>
-    ${canManageUsers() ? `<div class="form-row">
-      <label>Your Telegram Chat ID (kept for when Telegram is back)</label>
-      <input type="text" id="myTelegramId" placeholder="e.g. 123456789"
-        value="${escHtml(session.telegramChatId)}" inputmode="numeric">
-    </div>` : ''}`;
-  document.getElementById('profileSaveBtn').style.display = canManageUsers() ? '' : 'none';
+    <details style="margin-top:4px">
+      <summary style="font-size:12px;color:#7f97b3;cursor:pointer">Enter Chat ID manually</summary>
+      <div class="form-row" style="margin-top:8px">
+        <label>Your Telegram Chat ID</label>
+        <input type="text" id="myTelegramId" placeholder="e.g. 123456789"
+          value="${escHtml(session.telegramChatId)}" inputmode="numeric">
+      </div>
+      <p style="font-size:12px;color:#7f97b3;margin-top:6px;line-height:1.5">
+        Open Telegram → search <b style="color:#4fc3f7">@userinfobot</b> → press Start. It replies with your ID number.
+        Then press <b>Save</b> below. Leave it empty and press <b>Save</b> to stop Telegram alerts.
+      </p>
+    </details>`;
+  prepareTelegramConnect();
 }
 function closeProfileModal() {
   document.getElementById('profileBg').classList.remove('open');
+  stopTelegramConnect();
 }
 
-// TODO: the "Connect Telegram" button needs the bot token — move it to a server-side
-// Cloud Function. The rules let only management/admin write telegramChatId.
+function telegramStatusHtml() {
+  return session.telegramChatId
+    ? `<span style="color:#5dfc8d">✅ Connected</span> <span style="color:#7f97b3;font-size:11px">(Chat ID ${escHtml(session.telegramChatId)})</span>
+       <button onclick="testUserTelegram(session.uid,this)" style="margin-left:6px;font-size:11px;padding:2px 8px;background:#1a6fa8;border:none;color:#fff;border-radius:4px;cursor:pointer">Send me a test</button>`
+    : '<span style="color:#e94560">Not connected — you only get notifications inside the app.</span>';
+}
+
+// ---- Connect Telegram (no copying Chat IDs) ----
+// The user opens t.me/<bot>?start=<one-time code> and presses START. The server issues the
+// code, finds that message, saves the chat id on the user's own record and confirms it there.
+let tgConnect = null;   // { code, timer, until, busy }
+let tgConnectSeq = 0;   // so a slow answer cannot fill a Profile that was closed or reopened
+async function prepareTelegramConnect(note) {
+  const seq = ++tgConnectSeq;
+  let started = null, problem = null;
+  try { started = await callFunction('telegramConnectStart', {}); } catch (e) { problem = e; }
+  const box = document.getElementById('tgConnectAction');
+  if (!box || seq !== tgConnectSeq) return;
+  if (problem) {
+    box.innerHTML = `<span style="color:#e94560;font-size:12px">${problem.code === 'functions/failed-precondition'
+      ? 'Telegram is not set up yet — contact admin.'
+      : 'Cannot reach Telegram right now. Try again later, or enter your Chat ID manually below.'}</span>`;
+    return;
+  }
+  tgConnect = { code: started.code, timer: null, until: 0 };
+  const bot = escHtml(started.bot);
+  const label = session.telegramChatId ? '🔄 Reconnect Telegram' : '✈ Connect Telegram';
+  // A real link (not window.open after an await) so phones open the Telegram app reliably.
+  box.innerHTML = `
+    <a href="https://t.me/${bot}?start=${escHtml(started.code)}" target="_blank" rel="noopener" onclick="beginTelegramConnect()"
+       style="display:inline-block;background:#229ED9;color:#fff;text-decoration:none;border-radius:6px;padding:8px 16px;font-weight:600;font-size:13px">${label}</a>
+    <div style="font-size:11px;color:#7f97b3;margin-top:6px;line-height:1.5">
+      Opens <b style="color:#4fc3f7">@${bot}</b> in Telegram. Press <b>START</b> there, then come back to this page.
+    </div>
+    <div id="tgConnectWait" style="display:${note ? '' : 'none'};margin-top:8px;font-size:12px;color:#f39c12">${note || ''}</div>`;
+}
+const TG_TIMED_OUT = '<span style="color:#e94560">Timed out. Tap Connect Telegram again and press START in Telegram.</span>';
+function beginTelegramConnect() {
+  if (!tgConnect) return;
+  tgConnect.until = Date.now() + 3 * 60 * 1000;
+  const w = document.getElementById('tgConnectWait');
+  if (w) {
+    w.style.display = '';
+    w.innerHTML = `⏳ Waiting for you to press START in Telegram…
+      <button onclick="pollTelegramConnect()" style="margin-left:6px;font-size:11px;padding:2px 8px;background:#1a6fa8;border:none;color:#fff;border-radius:4px;cursor:pointer">I pressed START</button>`;
+  }
+  clearInterval(tgConnect.timer);
+  tgConnect.timer = setInterval(pollTelegramConnect, 3000);
+}
+function stopTelegramConnect() {
+  if (tgConnect) clearInterval(tgConnect.timer);
+  tgConnect = null;
+  tgConnectSeq++;
+}
+async function pollTelegramConnect() {
+  const c = tgConnect;
+  if (!c || c.busy || !session) return;
+  const show = html => { const w = document.getElementById('tgConnectWait'); if (w && tgConnect === c) w.innerHTML = html; };
+  const stop = () => { clearInterval(c.timer); c.timer = null; };
+  if (c.until && Date.now() > c.until) { stop(); show(TG_TIMED_OUT); return; }
+  c.busy = true;
+  const me = session;
+  try {
+    const r = await callFunction('telegramConnectCheck', { code: c.code });
+    if (r.status === 'connected') {
+      stop();
+      me.telegramChatId = r.chatId;                  // saved by the server, even if Profile was closed meanwhile
+      if (tgConnect !== c) return;
+      document.getElementById('tgConnectStatus').innerHTML = telegramStatusHtml();
+      document.getElementById('myTelegramId').value = r.chatId;
+      show('<span style="color:#5dfc8d">Done! Check Telegram for a confirmation message.</span>');
+      tgConnect = null;
+    } else if (r.status === 'blocked') {
+      stop();
+      show('<span style="color:#e94560">This bot is set up in a way that blocks automatic connect. Please enter your Chat ID manually below.</span>');
+    } else if (r.status === 'expired') {
+      stop();
+      if (tgConnect === c) prepareTelegramConnect(TG_TIMED_OUT);     // the link needs a new code
+    }
+  } catch (e) {
+    // Network hiccup — keep polling until timeout
+  } finally { c.busy = false; }
+}
+async function requestDeviceChange(devKey) {
+  const typeName = devKey === 'linkedMobile' ? 'mobile' : 'desktop/laptop';
+  if (!confirm(`Request to change your linked ${typeName}?\nAn admin will need to approve before you can link a new device.`)) return;
+  try {
+    await deviceReqRef().child(session.uid).set({
+      device: DEVICE_OF[devKey], status: 'pending', requestedAt: firebase.database.ServerValue.TIMESTAMP
+    });
+  } catch (e) { alert('Could not send the request: ' + e.message); return; }
+  openProfileModal();
+  checkDevReqBadge();
+}
+
+// Phones often pause the page while Telegram is open — check as soon as it's back.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && tgConnect && tgConnect.timer) pollTelegramConnect();
+});
+// Everyone may set their own chat id; the rules check the format and that it is their own record.
 async function saveMyTelegram() {
-  if (!canManageUsers()) return;
+  if (!session) return;
   const chatId = document.getElementById('myTelegramId').value.trim() || null;
+  if (chatId && !/^-?[0-9]{1,20}$/.test(chatId)) { alert('A Telegram Chat ID is a number, e.g. 123456789.'); return; }
   try {
     await usersRef.child(session.uid).update({ telegramChatId: chatId });
   } catch (e) { alert('Could not save: ' + e.message); return; }
   session.telegramChatId = chatId;
   closeProfileModal();
-  alert(chatId ? 'Telegram Chat ID saved.' : 'Telegram Chat ID cleared.');
+  alert(chatId ? 'Telegram Chat ID saved. You will now receive notifications.' : 'Telegram Chat ID cleared.');
 }
 
 // ---- Invoice Detail Popup ----
@@ -8702,7 +9063,7 @@ function addComment() {
   persistComments(inv);
   // Notify all roles (management, admin, account)
   const cmtMsg = `💬 <b>New Comment</b>\n\nInvoice: <b>${inv.invoiceNo||'—'}</b>\nCustomer: ${inv.customer||'—'}\nBy: ${session.name||session.email} (${session.role})\n\n"${text}"`;
-  notifyRoles(['management', 'admin', 'account'], cmtMsg);
+  notifyRoles('comment', cmtMsg);
   logNotification(cmtMsg, { roles: ['management', 'admin', 'account'], invoiceId: inv.id });
 }
 
@@ -8787,20 +9148,96 @@ function setupBackToTop() {
 }
 
 // ── Invoice Scanner ──────────────────────────────────────────
-// TODO: reading an invoice photo needs the Claude API key — move it to a server-side
-// Cloud Function that takes the image and returns the invoice fields.
+// The photo or PDF goes to our scanInvoice function, which asks Claude to read it.
+const MAX_SCAN_BYTES = 10 * 1024 * 1024;
+
 function openScanInvoice() {
-  if (!session || session.role !== 'account') return;
-  featureDisabled('Invoice scanner', 'Please fill in the invoice details by hand.');
+  if (!canEdit()) return;
+  document.getElementById('scanFileInput').click();
 }
 function openRescanNotes() {
-  if (!session || session.role !== 'account') return;
-  featureDisabled('Rescan for notes', 'Please type the description in.');
+  if (!canEdit()) return;
+  document.getElementById('rescanNotesFileInput').click();
+}
+
+function fileToBase64(file) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result.split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+}
+
+// Shows the progress overlay while the server reads the file. Returns the fields, or null
+// after telling the user what went wrong.
+async function scanInvoiceFile(file, mode, status) {
+  const mediaType = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'image/jpeg');
+  const isImage = mediaType.startsWith('image/');
+  const overlay = document.getElementById('scanOverlay');
+  const prev = document.getElementById('scanPreview');
+  const objUrl = isImage ? URL.createObjectURL(file) : '';
+  prev.src = objUrl; prev.style.display = isImage ? 'block' : 'none';
+  document.getElementById('scanStatusMsg').textContent = status;
+  overlay.classList.add('open');
+  try {
+    if (file.size > MAX_SCAN_BYTES) throw new Error('This file is too large (over 10 MB).');
+    return await callServerFn('scanInvoice', { mode, mediaType, dataBase64: await fileToBase64(file) });
+  } catch(e) {
+    overlay.classList.remove('open');           // alert() would block it on screen
+    console.error('Scan error:', e);
+    alert('Could not read invoice.\n\n' + e.message + '\n\nTip: Make sure the photo is clear and well-lit.');
+    return null;
+  } finally {
+    overlay.classList.remove('open');
+    if (objUrl) URL.revokeObjectURL(objUrl);
+  }
+}
+
+async function processScanFile(file) {
+  if (!file) return;
+  const inv = await scanInvoiceFile(file, 'invoice', 'Reading invoice...');
+  if (!inv) return;
+  if (inv.invoiceNo)    document.getElementById('fInvNo').value = inv.invoiceNo;
+  if (inv.invoiceDate)  document.getElementById('fInvDate').value = inv.invoiceDate;
+  if (inv.customerName) document.getElementById('fCustomer').value = inv.customerName;
+  if (inv.amount) {
+    const f = document.getElementById('fAmount'); f.value = formatNumber(inv.amount); formatAmountInput(f);
+  }
+  if (inv.poNumber)     document.getElementById('fPO').value = inv.poNumber;
+  if (inv.term) {
+    const sel = document.getElementById('fTerm');
+    const m = [...sel.options].find(o => o.value.toLowerCase() === inv.term.toLowerCase());
+    if (m) sel.value = m.value;
+  }
+  if (inv.notes)        document.getElementById('fNotes').value = inv.notes;
+  const btn = document.getElementById('scanInvoiceBtn');
+  btn.textContent = '✓ Scanned — Review the fields below';
+  btn.style.background = '#27ae60';
+  setTimeout(() => { btn.textContent = '📷 Scan Invoice — Auto Fill'; btn.style.background = ''; }, 4000);
+}
+
+async function processScanNotesFile(file) {
+  if (!file) return;
+  const result = await scanInvoiceFile(file, 'notes', 'Reading invoice description...');
+  if (!result) return;
+  if (!result.notes) { alert('No description found in the image. Try a clearer photo.'); return; }
+  document.getElementById('fNotes').value = result.notes;
+  const btn = document.getElementById('rescanNotesBtn');
+  btn.textContent = '✓ Notes updated — Review below';
+  btn.style.background = '#27ae60';
+  setTimeout(() => { btn.textContent = '🔍 Rescan Invoice Image for Notes'; btn.style.background = ''; }, 3500);
 }
 
 init();
 </script>
 <button id="backToTop" title="Back to top" onclick="scrollToTop()">↑</button>
+
+<!-- Hidden file input for invoice scanning -->
+<input type="file" id="scanFileInput" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" style="display:none" onchange="processScanFile(this.files[0]);this.value=''">
+<input type="file" id="rescanNotesFileInput" accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" style="display:none" onchange="processScanNotesFile(this.files[0]);this.value=''">
+
+<!-- Scanning progress overlay -->
+<div class="scan-overlay" id="scanOverlay">
+  <img class="scan-preview" id="scanPreview" src="" alt="">
+  <div class="scan-spinner"></div>
+  <div class="scan-status" id="scanStatusMsg">Reading invoice...</div>
+</div>
 
 <script src="xmas-theme.js"></script>
 </body>

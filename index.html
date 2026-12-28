@@ -1778,7 +1778,7 @@ async function sendResetEmail() {
   btn.disabled = false;
 }
 function resetSentText(email) {
-  return `✓ If ${email} has an account, a password reset email is on its way. Check your inbox and spam folder.`;
+  return `✓ If ${email} has an account, a password reset email is on its way. It can take a minute and may land in spam.`;
 }
 function authErrorText(err) {
   switch (err && err.code) {

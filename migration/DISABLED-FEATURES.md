@@ -38,7 +38,9 @@ server-side Cloud Function"* and has a `// TODO:` in the code.
 ## Still working
 
 - `monthlyOverdueEmail` and `scheduledBackup` Cloud Functions.
-- The daily Telegram reminder in GitHub Actions. It has its own bot token secret.
+
+The daily Telegram payment reminder is retired and removed. The monthly overdue email
+(`monthlyOverdueEmail`) covers outstanding payments.
 
 ## Bringing them back
 

@@ -2,6 +2,7 @@
   "name": "iht-invoices-functions",
   "description": "Scheduled nightly backup of IHT Invoice Tracker database",
   "scripts": {
+    "test": "node --test",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log"
   },

@@ -1,0 +1,34 @@
+{
+  "invoices": {
+    "invoices": {
+      "i01": { "id": "i01", "invoiceNo": "INV-001", "customer": "Customer One", "invoiceDate": "2026-05-01", "salesman": "Sales A", "amount": 1234567.5, "sst": 100 },
+      "i02": { "id": "i02", "invoiceNo": "INV-002", "customer": "Customer Two", "invoiceDate": "2026-05-01", "salesman": "Sales B", "amount": 1000, "sst": 80, "payments": [{ "amount": 500 }] },
+      "i03": { "id": "i03", "invoiceNo": "INV-003", "customer": "Customer Three", "invoiceDate": "2026-05-01", "salesman": "Sales A", "amount": 1000, "payments": { "p1": { "amount": 400 }, "p2": { "amount": 600 } } },
+      "i04": { "id": "i04", "invoiceNo": "INV-004", "customer": "Exactly 30 days", "invoiceDate": "2026-05-31", "salesman": "Sales A", "amount": 10 },
+      "i05": { "id": "i05", "invoiceNo": "INV-005", "customer": "Only 29 days", "invoiceDate": "2026-06-01", "salesman": "Sales A", "amount": 10 },
+      "i06": { "id": "i06", "invoiceNo": "INV-006", "customer": "Notified 10 days ago", "invoiceDate": "2026-04-01", "salesman": "Sales A", "amount": 10 },
+      "i07": { "id": "i07", "invoiceNo": "INV-007", "customer": "Notified 15 days ago", "invoiceDate": "2026-04-01", "salesman": "Sales A", "amount": 10 },
+      "i08": { "id": "i08", "invoiceNo": "INV-008", "customer": "No chat ID", "invoiceDate": "2026-04-01", "salesman": "Sales C", "amount": 10 },
+      "i09": { "id": "i09", "invoiceNo": "INV-009", "customer": "No chat ID and paid", "invoiceDate": "2026-04-01", "salesman": "Sales C", "amount": 10, "payments": [{ "amount": 10 }] },
+      "i10": { "id": "i10", "invoiceDate": "2026-04-01", "salesman": "Sales B" },
+      "i11": { "invoiceNo": "INV-011", "customer": "No id", "invoiceDate": "2026-04-01", "salesman": "Sales A", "amount": 10 },
+      "i12": { "id": "i12", "invoiceNo": "INV-012", "customer": "No date", "salesman": "Sales A", "amount": 10 },
+      "i13": { "id": "i13", "invoiceNo": "INV-013", "customer": "No salesman", "invoiceDate": "2026-04-01", "amount": 10 },
+      "i14": { "id": "i14", "invoiceNo": "INV-014", "customer": "Credit note is not counted", "invoiceDate": "2026-04-01", "salesman": "Sales B", "amount": 100, "creditNotes": [{ "amount": 100 }] },
+      "i15": { "id": "i15", "invoiceNo": "INV-015", "customer": "Record without count & time", "invoiceDate": "2026-04-01", "salesman": "Sales B", "amount": 100, "payments": [{ "note": "no amount" }] }
+    },
+    "lastModified": 1,
+    "salesmen": ["Sales A", "Sales B", "Sales C"]
+  },
+  "staff": {
+    "uidA": { "name": "Person A", "role": "salesman", "salesman": "Sales A", "telegramChatId": "1001" },
+    "uidB": { "name": "Person B", "role": "salesman", "salesman": "Sales B", "telegramChatId": 1002 },
+    "uidC": { "name": "Person C", "role": "salesman", "salesman": "Sales C" },
+    "uidM": { "name": "Person M", "role": "management", "telegramChatId": "1009" }
+  },
+  "invoiceNotifications": {
+    "i06": { "lastNotifiedAt": 1781917200000, "count": 2, "invoiceNo": "INV-006", "salesman": "Sales A" },
+    "i07": { "lastNotifiedAt": 1781485200000, "count": 2, "invoiceNo": "INV-007", "salesman": "Sales A" },
+    "i15": { "invoiceNo": "INV-015", "salesman": "Sales B" }
+  }
+}

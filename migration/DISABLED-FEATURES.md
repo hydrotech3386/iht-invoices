@@ -38,7 +38,8 @@ server-side Cloud Function"* and has a `// TODO:` in the code.
 ## Still working
 
 - `monthlyOverdueEmail` and `scheduledBackup` Cloud Functions.
-- The daily Telegram reminder in GitHub Actions. It has its own bot token secret.
+- The daily Telegram reminder, now the `dailyTelegramReminder` Cloud Function. Its bot token is
+  `TELEGRAM_BOT_TOKEN` in `functions/.env`.
 
 ## Bringing them back
 

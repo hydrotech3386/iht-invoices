@@ -8,6 +8,7 @@ const { getDatabase } = require('firebase-admin/database');
 const { getStorage } = require('firebase-admin/storage');
 
 const nodemailer = require('nodemailer');
+const { runReminders, isDryRun } = require('./telegramReminder');
 
 initializeApp();
 
@@ -218,6 +219,30 @@ exports.monthlyOverdueEmail = onSchedule(
     await db.ref('appSettings/overdueEmailLastRun').set({ at: Date.now(), sent, dryRun: !!DRY_RUN_TO });
     console.log(`Monthly overdue email done: ${sent} sent.`);
   }
+);
+
+// =====================================================================
+//  Daily Telegram reminder — 9:00 AM MYT
+//  To: the salesman of each unpaid invoice 30+ days old, again every 15 days.
+//  Chat ids come from /staff. Rules and message text are in telegramReminder.js.
+//
+//  Settings in functions/.env (never committed):
+//    TELEGRAM_BOT_TOKEN, TELEGRAM_REMINDER_DRY_RUN (optional — when true, only
+//    logs what would be sent; nothing is sent or saved).
+// =====================================================================
+exports.dailyTelegramReminder = onSchedule(
+  {
+    schedule: '0 9 * * *',          // 9:00 AM every day
+    timeZone: 'Asia/Kuala_Lumpur',
+    region: 'asia-southeast1',
+    memory: '256MiB',
+    timeoutSeconds: 540,            // messages go out one at a time
+  },
+  () => runReminders({
+    db: getDatabase(),
+    token: String(process.env.TELEGRAM_BOT_TOKEN || '').trim(),
+    dryRun: isDryRun(process.env.TELEGRAM_REMINDER_DRY_RUN),
+  })
 );
 
 // =====================================================================

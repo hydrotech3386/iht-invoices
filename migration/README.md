@@ -57,8 +57,9 @@ saved only on their phones are uploaded.
    - Disable Anonymous sign-in and delete the anonymous users.
    - Rotate the Telegram, Claude and Google keys and delete the three from `appSettings`. Treat
      the old ones as leaked.
-   - Point `.github/scripts/notify.js` at `staff` instead of `invoiceUsers`. It still reads the old
-     node, so changes made in the new Users screen do not reach it.
+   - The daily Telegram reminder now runs as the `dailyTelegramReminder` Cloud Function and reads
+     chat IDs from `staff`. Once it is live, delete the `FIREBASE_DB_SECRET` GitHub secret and
+     retire that database secret.
    - After a few weeks without problems, delete `invoiceUsers` and the old `salesmanClaims` keys.
 
 ## Rolling back

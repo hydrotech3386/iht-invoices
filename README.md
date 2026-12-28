@@ -36,6 +36,23 @@ A sign-in lasts until the browser tab is closed.
 write (comments are saved into it). The "own invoices only" view for salesmen is a display
 filter, not a security rule, until that node is split per invoice.
 
+## Daily Telegram reminder
+
+The `dailyTelegramReminder` Cloud Function runs at 9:00 AM Malaysia time. It messages the salesman of
+each unpaid invoice that is 30 or more days old, and again every 15 days. The chat ID comes from the
+`/staff` record with the same `salesman` name; the bot token is `TELEGRAM_BOT_TOKEN` in `functions/.env`.
+
+To see the messages without sending anything, run the script on a JSON file with `invoices`, `staff`
+and `invoiceNotifications`, such as a nightly backup kept **outside this repo**:
+
+```sh
+cd functions
+node scripts/telegram-reminder-dry-run.js test/fixtures/telegram-reminder.json --now 2026-06-30T01:00:00Z
+```
+
+With `TELEGRAM_REMINDER_DRY_RUN=true` in `functions/.env`, the deployed function only logs the invoice
+numbers it would send.
+
 ## Temporarily disabled features
 
 Features that needed an API key or bot token in the browser are off until they move to Cloud
@@ -49,6 +66,7 @@ Needs Node 20+, the Firebase CLI and Java 21. Everything runs on the local emula
 ```sh
 cd functions && npm ci && cd ../migration && npm install && cd ../tests && npm install
 npm test                       # rules + migration script + reset email
+cd ../functions && npm test    # Telegram reminder; needs no emulators
 ```
 
 To open the app against the emulators:

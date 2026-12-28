@@ -24,6 +24,10 @@ There is no self-registration. An administrator creates accounts with the
 Authentication, then add `/staff/{uid}` with `name`, `email`, `role`, and `salesman` for salesmen).
 Staff set their own password with **Forgot password?**.
 
+`reset.html` is the page for the emailed reset link. It does not contact Firebase until **Continue**
+is tapped, so email link scanners cannot use up the code. It takes effect only once the action URL
+in the Firebase Console (Authentication > Templates) points to it.
+
 A sign-in lasts until the browser tab is closed.
 
 **Known limit:** all invoices are one database node that every active staff member can read and

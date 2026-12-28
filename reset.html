@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#16213e">
+<meta name="robots" content="noindex">
+<title>Reset password – Invoice Tracker</title>
+<style>
+  /* Colours and card match the sign-in screen in index.html */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{background:#1a1a2e}
+  body{font-family:'Segoe UI',sans-serif;background:#1a1a2e;color:#e0e0e0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .auth-card{background:#16213e;border:1px solid #0f3460;border-radius:12px;padding:32px 28px;width:100%;max-width:340px;text-align:center}
+  .auth-panel{display:none}.auth-panel.active{display:block}
+  .auth-card h1{color:#e94560;font-size:18px;margin-bottom:6px}
+  .auth-sub{color:#aaa;font-size:14px;line-height:1.5;margin-bottom:20px}
+  .auth-email{color:#fff;font-weight:600;overflow-wrap:anywhere}
+  .auth-input{width:100%;background:#0f3460;border:1px solid #333;color:#fff;border-radius:8px;padding:10px 14px;font-size:16px;text-align:center;margin-bottom:10px;display:block}
+  .auth-input:focus{outline:none;border-color:#e94560}
+  .auth-input::placeholder{color:#8a9bb5}
+  .auth-show{display:flex;align-items:center;gap:8px;color:#aaa;font-size:13px;padding:4px 0 10px;cursor:pointer}
+  .auth-show input{width:18px;height:18px;accent-color:#e94560}
+  .auth-error{color:#ff6b81;font-size:13px;line-height:1.4;min-height:18px;margin-bottom:10px}
+  .auth-btn{display:block;width:100%;background:#e94560;border:none;color:#fff;border-radius:8px;padding:12px;font:700 15px 'Segoe UI',sans-serif;cursor:pointer;text-decoration:none}
+  .auth-btn + .auth-btn{margin-top:10px}
+  .auth-btn:hover{background:#c0392b}
+  .auth-btn:disabled{opacity:.6;cursor:default}
+  .auth-card h1.auth-ok{color:#27ae60}
+</style>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+</head>
+<body>
+<main class="auth-card">
+  <noscript><p class="auth-sub">Please turn on JavaScript to reset your password.</p></noscript>
+
+  <div class="auth-panel" id="panel-landing">
+    <h1>🔑 Reset Password</h1>
+    <p class="auth-sub">Reset your password for Invoice Tracker and Salesman Claim</p>
+    <div class="auth-error" id="landingError" role="alert"></div>
+    <button class="auth-btn" id="continueBtn" type="button">Continue</button>
+  </div>
+
+  <form class="auth-panel" id="panel-form" novalidate>
+    <h1>🔑 New Password</h1>
+    <p class="auth-sub">For <span class="auth-email" id="emailText"></span><br>At least 8 characters</p>
+    <input type="text" id="username" autocomplete="username" hidden>
+    <input class="auth-input" type="password" id="pass1" placeholder="New password"
+      aria-label="New password" autocomplete="new-password" autocapitalize="none">
+    <input class="auth-input" type="password" id="pass2" placeholder="New password again"
+      aria-label="New password again" autocomplete="new-password" autocapitalize="none">
+    <label class="auth-show"><input type="checkbox" id="showPass"> Show password</label>
+    <div class="auth-error" id="formError" role="alert"></div>
+    <button class="auth-btn" id="saveBtn" type="submit">Save new password</button>
+  </form>
+
+  <div class="auth-panel" id="panel-success" role="status">
+    <h1 class="auth-ok">✓ Password changed</h1>
+    <p class="auth-sub">Sign in with your new password. It works for both apps.</p>
+    <a class="auth-btn" href="https://hydrotech3386.github.io/iht-invoices/">Invoice Tracker</a>
+    <a class="auth-btn" href="https://hydrotech3386.github.io/iht-salesman-claim/">Salesman Claim</a>
+  </div>
+
+  <div class="auth-panel" id="panel-stop" role="alert">
+    <h1 id="stopTitle"></h1>
+    <p class="auth-sub" id="stopText" style="margin-bottom:0"></p>
+  </div>
+</main>
+
+<script>
+// Email link scanners open reset links before the person does. So loading this page must not
+// contact Firebase at all: Firebase starts, and the code is first used, only when Continue is tapped.
+
+// Same project as FB_CONFIG in index.html.
+const FB_CONFIG = {
+  apiKey: "AIzaSyCRJyLXrXU1JHGShakndrHl_xM63CK9E5k",
+  authDomain: "iht-invoices.firebaseapp.com",
+  databaseURL: "https://iht-invoices-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "iht-invoices",
+  storageBucket: "iht-invoices.firebasestorage.app",
+  messagingSenderId: "1071483045703",
+  appId: "1:1071483045703:web:e80104a6ca2efe340aae62"
+};
+// Same rule as index.html: the local emulator, only on localhost / 127.0.0.1 with ?emulator=1.
+function emulatorConfig() {
+  if (location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return null;
+  const q = new URLSearchParams(location.search);
+  if (q.get('emulator') !== '1') return null;
+  return { authPort: Number(q.get('authPort')) || 9099,
+           app: { apiKey: 'demo-key', projectId: 'demo-iht-invoices' } };
+}
+
+// What Firebase puts in the link. Anyone can edit a link, so apiKey never chooses the project
+// and continueUrl is never followed; the success page always links to our own two apps.
+const query = new URLSearchParams(location.search);
+const link = {
+  mode: query.get('mode'),
+  oobCode: query.get('oobCode'),
+  apiKey: query.get('apiKey'),
+  continueUrl: query.get('continueUrl'),
+  lang: query.get('lang')
+};
+
+const $ = id => document.getElementById(id);
+const MIN_LENGTH = 8;
+
+function showPanel(name) {
+  document.querySelectorAll('.auth-panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
+}
+function showStop(title, text) {
+  $('stopTitle').textContent = title;
+  $('stopText').textContent = text;
+  showPanel('stop');
+}
+
+let auth = null;
+function getAuth() {
+  if (auth) return auth;
+  const emu = emulatorConfig();
+  if (!firebase.apps.length) firebase.initializeApp(emu ? emu.app : FB_CONFIG);
+  const a = firebase.auth();
+  if (emu) a.useEmulator('http://127.0.0.1:' + emu.authPort, { disableWarnings: true });
+  if (/^[a-z]{2,3}([-_][a-z0-9]{2,8})*$/i.test(link.lang || '')) a.languageCode = link.lang;
+  return auth = a;
+}
+
+// Errors that end this link. Returns true if it showed one; otherwise the person can try again.
+function showDeadLink(err) {
+  switch (err && err.code) {
+    case 'auth/expired-action-code':
+    case 'auth/invalid-action-code':
+      showStop('Link expired', 'This link has expired or was already used. Open the app and tap "Forgot password?" again to get a new one.');
+      return true;
+    case 'auth/user-disabled':
+    case 'auth/user-not-found':
+      showStop('Account unavailable', 'This account is disabled or no longer exists. Please contact Daniel.');
+      return true;
+  }
+  return false;
+}
+function retryText(err) {
+  switch (err && err.code) {
+    case 'auth/weak-password':
+    case 'auth/password-does-not-meet-requirements':
+      return 'That password is too weak. Try a longer one.';
+    case 'auth/network-request-failed': return 'No connection. Check your internet and try again.';
+    case 'auth/too-many-requests':      return 'Too many attempts. Wait a few minutes and try again.';
+  }
+  return 'Something went wrong. Please try again.';
+}
+
+$('continueBtn').addEventListener('click', async () => {
+  const btn = $('continueBtn'), errEl = $('landingError');
+  errEl.textContent = '';
+  if (typeof firebase === 'undefined' || !firebase.auth) {
+    errEl.textContent = 'The page did not load fully. Check your internet and reload it.';
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const email = await getAuth().verifyPasswordResetCode(link.oobCode);
+    $('emailText').textContent = email;
+    $('username').value = email;
+    showPanel('form');
+    $('pass1').focus();
+  } catch (err) {
+    if (!showDeadLink(err)) errEl.textContent = retryText(err);
+  }
+  btn.disabled = false;
+});
+
+$('showPass').addEventListener('change', e => {
+  $('pass1').type = $('pass2').type = e.target.checked ? 'text' : 'password';
+});
+
+$('panel-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const btn = $('saveBtn'), errEl = $('formError');
+  if (btn.disabled) return;
+  const password = $('pass1').value;
+  errEl.textContent = '';
+  if (password.length < MIN_LENGTH) { errEl.textContent = 'Use at least ' + MIN_LENGTH + ' characters.'; return; }
+  if (password !== $('pass2').value) { errEl.textContent = 'The two passwords do not match.'; return; }
+  btn.disabled = true;
+  try {
+    await getAuth().confirmPasswordReset(link.oobCode, password);
+    $('pass1').value = $('pass2').value = '';
+    showPanel('success');
+  } catch (err) {
+    if (!showDeadLink(err)) errEl.textContent = retryText(err);
+  }
+  btn.disabled = false;
+});
+
+if (link.mode === 'resetPassword' && link.oobCode) showPanel('landing');
+else showStop('Link not supported', "This link isn't supported here, please contact Daniel");
+</script>
+</body>
+</html>

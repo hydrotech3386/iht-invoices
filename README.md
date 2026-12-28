@@ -25,8 +25,10 @@ Authentication, then add `/staff/{uid}` with `name`, `email`, `role`, and `sales
 Staff set their own password with **Forgot password?**.
 
 `reset.html` is the page for the emailed reset link. It does not contact Firebase until **Continue**
-is tapped, so email link scanners cannot use up the code. It takes effect only once the action URL
-in the Firebase Console (Authentication > Templates) points to it.
+is tapped, so email link scanners cannot use up the code. **Forgot password?** calls the
+`sendPasswordReset` function, which emails a link straight to that page using the SMTP settings in
+`functions/.env`. It always gives the same answer, whether or not the account exists. Limits: one email
+per minute and five per hour per address, 60 per hour in total (`/resetThrottle`).
 
 A sign-in lasts until the browser tab is closed.
 
@@ -45,16 +47,21 @@ Needs Node 20+, the Firebase CLI and Java 21. Everything runs on the local emula
 `demo-iht-invoices` project; nothing contacts the live one.
 
 ```sh
-cd migration && npm install && cd ../tests && npm install
-npm test                       # rules + migration script
+cd functions && npm ci && cd ../migration && npm install && cd ../tests && npm install
+npm test                       # rules + migration script + reset email
 ```
 
 To open the app against the emulators:
 
 ```sh
-firebase emulators:start --project demo-iht-invoices --only auth,database
+export RESET_MAIL_CAPTURE=/tmp/reset-mail.jsonl SMTP_HOST=smtp.invalid SMTP_USER=noreply@example.com SMTP_PASS=x
+export DATABASE_URL=https://demo-iht-invoices-default-rtdb.firebaseio.com
+firebase emulators:start --project demo-iht-invoices --only auth,database,functions
 python3 -m http.server 8000    # then open http://localhost:8000/?emulator=1
 ```
+
+In the emulator reset emails are never sent: each one is added to the `RESET_MAIL_CAPTURE` file. To
+follow its link locally, open `reset.html` on your own server with the same parameters plus `&emulator=1`.
 
 `?emulator=1` works only on `localhost` / `127.0.0.1`. Other ports: `&authPort=…&dbPort=…`.
 
@@ -63,6 +70,8 @@ python3 -m http.server 8000    # then open http://localhost:8000/?emulator=1
 - **App:** GitHub Pages serves `main`.
 - **Rules:** `firebase deploy --only database`. Do this only at the step given in
   [migration/README.md](migration/README.md); too early and everyone is locked out.
-- **Functions:** `firebase deploy --only functions`.
+- **Functions:** `firebase deploy --only functions`. `sendPasswordReset` must be live **before** the app
+  that calls it, or **Forgot password?** shows an error. On its own:
+  `firebase deploy --only functions:sendPasswordReset`.
 
 A plain `firebase deploy` now publishes the rules as well. Always use `--only`.

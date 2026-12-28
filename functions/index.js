@@ -1,5 +1,9 @@
+const crypto = require('node:crypto');
+const fs = require('node:fs');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onRequest } = require('firebase-functions/v2/https');
 const { initializeApp } = require('firebase-admin/app');
+const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 const { getStorage } = require('firebase-admin/storage');
 
@@ -74,6 +78,19 @@ const fmtDate = d => { if (!d) return '—'; const [y, m, dd] = d.split('-'); re
 const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const isEmail = s => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '').trim());
 
+// Mail settings shared by monthlyOverdueEmail and sendPasswordReset
+const smtpConfigured = () => !!(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+function smtpOptions() {
+  const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS } = process.env;
+  return {
+    host: SMTP_HOST,
+    port: Number(SMTP_PORT) || 465,
+    secure: String(SMTP_SECURE || (Number(SMTP_PORT) === 465 ? 'true' : 'false')).toLowerCase() === 'true',
+    auth: { user: SMTP_USER, pass: SMTP_PASS },
+  };
+}
+const mailFrom = () => `"${process.env.MAIL_FROM_NAME || 'Hydrotech Invoice Tracker'}" <${process.env.SMTP_USER}>`;
+
 function todayMYT() {
   // Calendar date in Malaysia, independent of the server's timezone
   const s = new Date().toLocaleString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }).slice(0, 10);
@@ -132,8 +149,8 @@ exports.monthlyOverdueEmail = onSchedule(
     timeoutSeconds: 300,
   },
   async () => {
-    const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, MAIL_FROM_NAME, DRY_RUN_TO, EMAIL_EXCLUDE, CC_EXCLUDE } = process.env;
-    if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) {
+    const { DRY_RUN_TO, EMAIL_EXCLUDE, CC_EXCLUDE } = process.env;
+    if (!smtpConfigured()) {
       console.error('SMTP settings missing in functions/.env — no emails sent.');
       return;
     }
@@ -170,13 +187,8 @@ exports.monthlyOverdueEmail = onSchedule(
       (bySm[inv.salesman] = bySm[inv.salesman] || []).push({ inv, payable, paid, balance, daysOld });
     });
 
-    const transporter = nodemailer.createTransport({
-      host: SMTP_HOST,
-      port: Number(SMTP_PORT) || 465,
-      secure: String(SMTP_SECURE || (Number(SMTP_PORT) === 465 ? 'true' : 'false')).toLowerCase() === 'true',
-      auth: { user: SMTP_USER, pass: SMTP_PASS },
-    });
-    const from = `"${MAIL_FROM_NAME || 'Hydrotech Invoice Tracker'}" <${SMTP_USER}>`;
+    const transporter = nodemailer.createTransport(smtpOptions());
+    const from = mailFrom();
     const monthLabel = today.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
     // EMAIL_EXCLUDE: comma-separated addresses never emailed (To or CC).
     // CC_EXCLUDE is the older name and is still honoured.
@@ -205,5 +217,146 @@ exports.monthlyOverdueEmail = onSchedule(
     }
     await db.ref('appSettings/overdueEmailLastRun').set({ at: Date.now(), sent, dryRun: !!DRY_RUN_TO });
     console.log(`Monthly overdue email done: ${sent} sent.`);
+  }
+);
+
+// =====================================================================
+//  Password reset email — POST { "email": "..." }, no sign-in needed
+//  Sends our own email linking straight to reset.html, because the link in
+//  Firebase's own email is used up by mail scanners. Both apps share the login.
+//
+//  The answer is the same whether or not the account exists, the request was
+//  throttled or sending failed, so it cannot be used to find staff emails.
+//  Never log codes, links or email addresses here (mail and Auth error
+//  messages can contain them, so only error codes are logged).
+//
+//  Uses the SMTP settings above. DRY_RUN_TO, EMAIL_EXCLUDE and CC_EXCLUDE do
+//  not apply: a reset must reach the person who asked.
+// =====================================================================
+const RESET_PAGE = 'https://hydrotech3386.github.io/iht-invoices/reset.html';
+const RESET_ORIGINS = /^(https:\/\/hydrotech3386\.github\.io|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)$/;
+const RESET_HOUR_MS = 60 * 60 * 1000;
+const RESET_MIN_GAP_MS = 60 * 1000;
+const RESET_MAX_PER_EMAIL = 5;      // per rolling hour
+const RESET_MAX_GLOBAL = 60;        // per rolling hour, everyone together
+
+// Takes one slot in /resetThrottle/{key}. False when the limit is reached.
+async function takeResetSlot(key, max, minGapMs) {
+  const now = Date.now();
+  let allowed = false;
+  // Always returns a value: aborting would decide on this instance's cached copy without asking
+  // the server. The last run of this callback is the one the server accepted.
+  const { committed } = await getDatabase().ref(`resetThrottle/${key}`).transaction(current => {
+    const recent = Object.values(current || {}).filter(t => t > now - RESET_HOUR_MS);
+    allowed = recent.length < max && !recent.some(t => t > now - minGapMs);
+    return allowed ? [...recent, now] : recent;
+  });
+  return committed && allowed;
+}
+
+function buildResetLink(firebaseLink) {
+  const params = new URL(firebaseLink).searchParams;
+  const oobCode = params.get('oobCode');
+  if (!oobCode) throw new Error('No code in the generated link');
+  const apiKey = params.get('apiKey');
+  return `${RESET_PAGE}?mode=resetPassword&oobCode=${encodeURIComponent(oobCode)}` +
+    (apiKey ? `&apiKey=${encodeURIComponent(apiKey)}` : '') + '&lang=en';
+}
+
+function buildResetEmail(email, link) {
+  const html = `
+  <div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:520px">
+    <p>Hello,</p>
+    <p>We received a request to reset the password for <b>${esc(email)}</b>.
+       The same login works for Invoice Tracker and Salesman Claim.</p>
+    <p style="margin:24px 0"><a href="${esc(link)}" style="display:inline-block;background:#e94560;color:#fff;text-decoration:none;font-weight:700;padding:12px 24px;border-radius:8px">Reset password</a></p>
+    <p>If the button doesn't work, open this link:<br>
+       <a href="${esc(link)}" style="word-break:break-all">${esc(link)}</a></p>
+    <p>This link expires in 1 hour.</p>
+    <p style="color:#666;font-size:13px">If you didn't ask for this, you can ignore this email. Your password won't change.</p>
+  </div>`;
+  const text = `Hello,\n\nWe received a request to reset the password for ${email}.\n` +
+    `The same login works for Invoice Tracker and Salesman Claim.\n\n` +
+    `Reset your password:\n${link}\n\nThis link expires in 1 hour.\n\n` +
+    `If you didn't ask for this, you can ignore this email. Your password won't change.\n`;
+  return { subject: 'Reset your Hydrotech app password', html, text };
+}
+
+async function sendResetMail(msg) {
+  if (process.env.FUNCTIONS_EMULATOR === 'true') {
+    // Local emulator: never contact a mail server. Tests read the mail from this file.
+    if (!process.env.RESET_MAIL_CAPTURE) throw new Error('RESET_MAIL_CAPTURE is not set');
+    const { message } = await nodemailer.createTransport({ jsonTransport: true }).sendMail(msg);
+    fs.appendFileSync(process.env.RESET_MAIL_CAPTURE, message + '\n');
+    return;
+  }
+  await nodemailer.createTransport({
+    ...smtpOptions(), connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 20000,
+  }).sendMail(msg);
+}
+
+async function processReset(email) {
+  if (!smtpConfigured()) {
+    console.error('Password reset: SMTP settings missing in functions/.env — no email sent.');
+    return;
+  }
+  let user;
+  try {
+    user = await getAuth().getUserByEmail(email);
+  } catch (e) {
+    if (e.code === 'auth/user-not-found') return;
+    throw e;
+  }
+  if (user.disabled) return;
+
+  // Per-person limit first, so repeated requests for one person cannot use up everyone's limit.
+  const key = crypto.createHash('sha256').update(email).digest('hex');
+  if (!await takeResetSlot(key, RESET_MAX_PER_EMAIL, RESET_MIN_GAP_MS)) {
+    console.log('Password reset: throttled for this address.');
+    return;
+  }
+  if (!await takeResetSlot('_global', RESET_MAX_GLOBAL, 0)) {
+    console.warn('Password reset: hourly limit for all addresses reached.');
+    return;
+  }
+
+  const link = buildResetLink(await getAuth().generatePasswordResetLink(email));
+  await sendResetMail({ from: mailFrom(), to: { name: '', address: email }, ...buildResetEmail(email, link) });
+  console.log('Password reset: email sent.');
+}
+
+exports.sendPasswordReset = onRequest(
+  {
+    region: 'asia-southeast1',
+    memory: '256MiB',
+    timeoutSeconds: 60,
+    maxInstances: 5,
+    invoker: 'public',
+    cors: false,                    // handled below; otherwise the emulator allows every origin
+  },
+  async (req, res) => {
+    const origin = req.get('Origin');
+    res.set('Vary', 'Origin');
+    res.set('Cache-Control', 'no-store');
+    if (origin && RESET_ORIGINS.test(origin)) {
+      res.set('Access-Control-Allow-Origin', origin);
+      res.set('Access-Control-Allow-Methods', 'POST');
+      res.set('Access-Control-Allow-Headers', 'Content-Type');
+      res.set('Access-Control-Max-Age', '3600');
+    }
+    if (req.method === 'OPTIONS') { res.status(204).send(''); return; }
+    if (req.method !== 'POST') { res.set('Allow', 'POST, OPTIONS').status(405).json({ error: 'Method not allowed' }); return; }
+
+    // JSON only: a plain HTML form on another site can post without a CORS check.
+    const raw = req.is('application/json') && req.body ? req.body.email : null;
+    const email = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (email.length > 254 || !isEmail(email)) { res.status(400).json({ error: 'Invalid request' }); return; }
+
+    try {
+      await processReset(email);
+    } catch (e) {
+      console.error('Password reset: failed, no email sent.', (e && e.code) || (e && e.name) || 'unknown');
+    }
+    res.status(200).json({ ok: true });
   }
 );

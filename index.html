@@ -1765,15 +1765,17 @@ async function sendResetEmail() {
   const btn   = document.getElementById('forgotBtn');
   errEl.textContent = ''; msgEl.textContent = '';
   if (!email) { errEl.textContent = 'Enter your email address first.'; return; }
-  if (!fbReady) { errEl.textContent = '❌ Firebase not initialised. Please hard-refresh (Ctrl+Shift+R).'; return; }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { errEl.textContent = 'That email address is not valid.'; return; }
   btn.disabled = true;
   try {
-    await firebase.auth().sendPasswordResetEmail(email);
+    // Our own function, not Firebase's email: mail scanners use up the link in that one.
+    // It answers the same whether or not the account exists.
+    const res = await fetch((emulatorConfig() || {}).resetUrl || RESET_URL, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+    if (res.status !== 200) throw new Error('HTTP ' + res.status);
     msgEl.textContent = resetSentText(email);
   } catch (err) {
-    // Same answer whether or not the account exists, so this form cannot be used to find staff emails.
-    if (err.code === 'auth/user-not-found') msgEl.textContent = resetSentText(email);
-    else errEl.textContent = authErrorText(err);
+    errEl.textContent = "Couldn't send the reset email. Please contact Daniel.";
   }
   btn.disabled = false;
 }
@@ -2033,6 +2035,7 @@ const FB_CONFIG = {
   messagingSenderId: "1071483045703",
   appId: "1:1071483045703:web:e80104a6ca2efe340aae62"
 };
+const RESET_URL = 'https://asia-southeast1-iht-invoices.cloudfunctions.net/sendPasswordReset';
 // Local testing only: http://localhost/…?emulator=1 (or 127.0.0.1) talks to the Firebase
 // emulators, using a demo project so the live one is never contacted. Ports can be
 // changed with &authPort= and &dbPort=. Returns null everywhere else.
@@ -2041,6 +2044,7 @@ function emulatorConfig() {
   const q = new URLSearchParams(location.search);
   if (q.get('emulator') !== '1') return null;
   return { authPort: Number(q.get('authPort')) || 9099, dbPort: Number(q.get('dbPort')) || 9000,
+           resetUrl: 'http://127.0.0.1:5001/demo-iht-invoices/asia-southeast1/sendPasswordReset',
            app: { apiKey: 'demo-key', projectId: 'demo-iht-invoices',
                   databaseURL: 'https://demo-iht-invoices-default-rtdb.firebaseio.com' } };
 }

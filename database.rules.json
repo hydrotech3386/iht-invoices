@@ -157,6 +157,10 @@
       ".read": false,
       ".write": false
     },
+    "resetThrottle": {
+      ".read": false,
+      ".write": false
+    },
     "invoiceNotifications": {
       ".read": false,
       ".write": false

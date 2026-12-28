@@ -45,7 +45,8 @@ saved only on their phones are uploaded.
    ```sh
    node migrate.js --csv staff.csv --database-url $DB --apply
    ```
-4. **Publish both apps** (merge the `auth/email-password-migration` branches). Ask staff to
+4. **Deploy the reset email:** `firebase deploy --only functions:sendPasswordReset`. Then
+   **publish both apps** (merge the `auth/email-password-migration` branches). Ask staff to
    hard-refresh, choose **Forgot password?**, and set a new password. New accounts get a random
    password that nobody knows.
 5. **Test** sign-in as management, account and salesman, in both apps.

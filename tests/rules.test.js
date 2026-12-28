@@ -6,7 +6,8 @@ const { admin, reset, signUp, signInAnonymously, canRead, canWrite, canUpdate } 
 const SECRETS = ['appSettings/claudeApiKey', 'appSettings/telegramBotToken', 'appSettings/googleApiKey'];
 const SETTINGS = ['sites', 'commAdjustments', 'commSchemes', 'handlingFees', 'transportRate', 'transportMin',
                   'transportCache', 'lastBackupReminder', 'overdueSummary', 'overdueEmailLastRun'];
-const LOCKED = ['invoiceUsers', 'secrets', 'invoiceNotifications', 'users', 'schedule', 'requests', 'notifications'];
+const LOCKED = ['invoiceUsers', 'secrets', 'invoiceNotifications', 'users', 'schedule', 'requests', 'notifications',
+                'resetThrottle', 'resetThrottle/_global'];
 const EVERYTHING = ['', 'invoices', 'staff', 'salesmanClaims', 'salesmanLists', 'stock', 'notificationLog',
                     'appSettings', 'appSettings/sites', ...SECRETS, ...LOCKED];
 const u = {};
@@ -177,6 +178,15 @@ test('account: invoices, stock and settings, but no staff list or others\' claim
   await no('claims list', canRead(u.account, 'salesmanClaims'));
   await no('another claim', canRead(u.account, `salesmanClaims/${u.salesman1.uid}`));
   for (const p of SECRETS) await no(`read ${p}`, canRead(u.account, p));
+});
+
+test('reset email limits: hidden from every signed-in role', async () => {
+  for (const who of ['salesman1', 'account', 'staff']) {
+    for (const p of ['resetThrottle', 'resetThrottle/_global', `resetThrottle/${'a'.repeat(64)}`]) {
+      await no(`${who} read ${p}`, canRead(u[who], p));
+      await no(`${who} write ${p}`, canWrite(u[who], p, [1]));
+    }
+  }
 });
 
 test('staff: active, own claims only', async () => {

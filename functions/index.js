@@ -366,6 +366,8 @@ exports.sendPasswordReset = onRequest(
 //    telegramSend  { event, text, salesman? }                    -> { sent, failed }
 //    telegramTest  { target: 'user', uid } | { target: 'management' }
 //                                        -> { sent, failed, error?, bot? }
+//    telegramConnectStart  {}              -> { code, bot }
+//    telegramConnectCheck  { code }        -> { status, chatId? }  (chatId: the caller's own)
 //
 //  The bot token (TELEGRAM_BOT_TOKEN in functions/.env) never leaves the server and the browser
 //  never names a chat id: recipients are looked up in /staff from the event.
@@ -426,14 +428,14 @@ function requireFields(data, allowed) {
   }
 }
 
-// Fixed one-minute window in /telegramThrottle/{uid}, which clients cannot read or write.
-async function countTelegramCall(uid) {
+// Fixed one-minute window in /telegramThrottle/{key}, which clients cannot read or write.
+async function countTelegramCall(key, max = TG_MAX_PER_MINUTE) {
   const now = Date.now();
   let allowed = false;
   // Always returns a value, for the same reason as takeResetSlot.
-  const { committed } = await getDatabase().ref(`telegramThrottle/${uid}`).transaction(cur => {
+  const { committed } = await getDatabase().ref(`telegramThrottle/${key}`).transaction(cur => {
     const w = cur && now - cur.windowStart < TG_WINDOW_MS ? cur : { windowStart: now, count: 0 };
-    allowed = w.count < TG_MAX_PER_MINUTE;
+    allowed = w.count < max;
     return allowed ? { windowStart: w.windowStart, count: w.count + 1 } : w;
   });
   if (!committed || !allowed) throw new HttpsError('resource-exhausted', 'Too many Telegram messages. Try again in a minute.');
@@ -558,4 +560,66 @@ exports.telegramTest = onCall(TG_CALL_OPTIONS, async request => {
     return result;
   }
   throw tgInvalid('Unknown test target.');
+});
+
+// Connect Telegram, so nobody has to copy a chat id. The app shows a t.me/<bot>?start=<code> link;
+// pressing START sends "/start <code>" to the bot, and the app asks here every 3 seconds whether it
+// has arrived. The code is single-use and kept in /telegramConnect/{uid}, closed to clients.
+//
+// The message is read with getUpdates, which Telegram refuses while the bot has a webhook. This bot
+// must not have one (getWebhookInfo shows it, deleteWebhook removes it). If it does, the app asks
+// for the chat id to be typed in instead. No offset is sent: nothing is marked as handled.
+const TG_CONNECT_MS = 15 * 60 * 1000;         // from opening Profile; the app itself waits 3 minutes after the tap
+const TG_CONNECT_MAX_PER_MINUTE = 40;         // counted apart from alerts, so waiting cannot use those up
+
+exports.telegramConnectStart = onCall(TG_CALL_OPTIONS, async request => {
+  const { uid } = await requireActiveStaff(request);
+  requireFields(request.data || {}, []);
+  await countTelegramCall(`connect_${uid}`, TG_CONNECT_MAX_PER_MINUTE);
+  if (!process.env.TELEGRAM_BOT_TOKEN) throw new HttpsError('failed-precondition', 'Telegram is not set up on the server.');
+  const me = await telegramApi('getMe');
+  if (!me.ok || !me.result || !me.result.username) {
+    console.warn('Telegram getMe:', me.description || 'no username');
+    throw new HttpsError('unavailable', 'Could not reach Telegram.');
+  }
+  const code = 'iht' + crypto.randomBytes(12).toString('hex');
+  await getDatabase().ref(`telegramConnect/${uid}`).set({ code, expiresAt: Date.now() + TG_CONNECT_MS });
+  return { code, bot: me.result.username };
+});
+
+// status: waiting, connected, expired (get a new code) or blocked (the bot has a webhook)
+exports.telegramConnectCheck = onCall(TG_CALL_OPTIONS, async request => {
+  const { uid, staff } = await requireActiveStaff(request);
+  requireFields(request.data, ['code']);
+  const { code } = request.data;
+  if (!code) throw tgInvalid('code is required.');
+  await countTelegramCall(`connect_${uid}`, TG_CONNECT_MAX_PER_MINUTE);
+
+  const ref = getDatabase().ref(`telegramConnect/${uid}`);
+  const pending = (await ref.once('value')).val();
+  if (!pending || pending.code !== code || Date.now() > pending.expiresAt) return { status: 'expired' };
+
+  const updates = await telegramApi('getUpdates', { timeout: 0, allowed_updates: ['message'] });
+  if (!updates.ok) {
+    console.warn('Telegram getUpdates:', updates.description);
+    // Any other refusal passes, such as two people connecting at the same moment
+    return { status: /webhook/i.test(updates.description) ? 'blocked' : 'waiting' };
+  }
+  const hit = (Array.isArray(updates.result) ? updates.result : []).map(u => u && u.message).reverse()
+    .find(m => m && m.chat && m.chat.type === 'private' && typeof m.text === 'string' && m.text.trim() === `/start ${code}`);
+  if (!hit) return { status: 'waiting' };
+
+  // Use the code up first, so two checks at once connect and confirm only once
+  let mine = false;
+  const { committed } = await ref.transaction(cur => {
+    mine = !!cur && cur.code === code;
+    return mine ? null : cur;
+  });
+  if (!committed || !mine) return { status: 'expired' };
+
+  const chatId = String(hit.chat.id);
+  await getDatabase().ref(`staff/${uid}/telegramChatId`).set(chatId);
+  await sendToChats('connected', [chatId],
+    `✅ <b>Telegram connected</b>\n\nHi ${esc(staff.name || '')}, you will now receive Invoice Tracker notifications here.`);
+  return { status: 'connected', chatId };
 });

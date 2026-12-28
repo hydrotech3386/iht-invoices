@@ -40,9 +40,13 @@ filter, not a security rule, until that node is split per invoice.
 
 The app calls the `telegramSend` function with an event name and the message text. The function checks
 that the caller's role may trigger that event, looks up the recipients' `telegramChatId` in `/staff`,
-and sends with the bot token from `functions/.env`. The token and chat ids are never accepted from or
-returned to the app. `telegramTest` is behind the Test buttons. Limit: 30 calls a minute per person
+and sends with the bot token from `functions/.env`. The app never gets the token or anyone else's chat id,
+and cannot choose a chat to send to. `telegramTest` is behind the Test buttons. Limit: 30 calls a minute per person
 (`/telegramThrottle`). To add an alert, add its event to `TG_EVENTS` in `functions/index.js` first.
+
+Staff link their own Telegram in ⚙ Profile, with **Connect Telegram** or by typing the chat id. Connect uses
+`telegramConnectStart` and `telegramConnectCheck`: a one-time code (`/telegramConnect`) that the person sends to
+the bot by pressing START. It reads `getUpdates`, so the bot must not have a webhook.
 
 ## Temporarily disabled features
 

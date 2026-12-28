@@ -245,7 +245,7 @@ test('30 calls a minute per person, counted where clients cannot reach', async (
   assert.equal((await send(u.sales1, 'dateAdjNew')).sent, 2, 'allowed again in the next minute');
   assert.equal((await admin.get(mine)).count, 1);
   for (const who of [null, u.sales1, u.boss]) {
-    for (const p of ['telegramThrottle', mine]) {
+    for (const p of ['telegramThrottle', mine, 'telegramConnect']) {
       assert.equal(await canRead(who, p), false);
       assert.equal(await canWrite(who, p, null), false);
     }
@@ -292,12 +292,113 @@ test("per-user test passes on Telegram's reason, without secrets", async () => {
   assert.deepEqual(await run(), { sent: 0, failed: 1, error: 'Odd reply for [token] at [url] and chat [number]' });
 });
 
+// ---- Connect Telegram ----
+const NEW_CHAT = 2001;
+const start = who => call('telegramConnectStart', who, {});
+const check = (who, code) => call('telegramConnectCheck', who, { code });
+// What getUpdates returns. Real updates look like this: oldest first, not only ours.
+const inbox = (...messages) => {
+  answer = c => c.method === 'getUpdates' && [200, { ok: true, result: messages.map((m, i) =>
+    ({ update_id: i, message: { date: 1, chat: { id: NEW_CHAT, type: 'private' }, ...m } })) }];
+};
+const chatIdsInDb = async () => Object.fromEntries(Object.entries(await admin.get('staff')).map(([uid, s]) => [uid, s.telegramChatId]));
+
+test('connect: only active staff', async () => {
+  for (const [who, status] of [[null, 'UNAUTHENTICATED'], ...['anonymous', 'pending', 'suspended', 'noRecord'].map(k => [u[k], 'PERMISSION_DENIED'])]) {
+    assert.equal(await start(who), status);
+    assert.equal(await check(who, 'ihtx'), status);
+  }
+  // Suspended after getting a code
+  const { code } = await start(u.sales2);
+  await admin.set(`staff/${u.sales2.uid}/role`, 'suspended');
+  inbox({ text: `/start ${code}` });
+  assert.equal(await check(u.sales2, code), 'PERMISSION_DENIED');
+  assert.equal(await admin.get('telegramConnect/' + u.sales2.uid + '/code'), code);
+  assert.equal(await admin.get(`staff/${u.sales2.uid}/telegramChatId`), null);
+});
+
+test('connect: every active role gets its own chat id saved, and a confirmation', async () => {
+  for (const who of ACTIVE) {
+    const { code, bot, ...rest } = await start(u[who]);
+    assert.match(code, /^iht[0-9a-f]{24}$/);          // Telegram allows 64 of A-Z a-z 0-9 _ -
+    assert.equal(bot, 'synthetic_bot');
+    assert.deepEqual(rest, {});
+    inbox({ text: 'hello' }, { chat: { id: 2999, type: 'private' }, text: '/start ihtsomeoneelse' });
+    assert.deepEqual(await check(u[who], code), { status: 'waiting' });
+
+    const before = await chatIdsInDb();
+    inbox({ text: '/start' }, { text: ` /start ${code}\n` }, { chat: { id: 2999, type: 'private' }, text: 'later message' });
+    calls = [];
+    assert.deepEqual(await check(u[who], code), { status: 'connected', chatId: String(NEW_CHAT) });
+    assert.deepEqual(await chatIdsInDb(), { ...before, [u[who].uid]: String(NEW_CHAT) }, 'nobody else changed');
+    assert.deepEqual(calls.filter(c => c.method === 'sendMessage').map(c => c.body), [{ chat_id: String(NEW_CHAT), parse_mode: 'HTML',
+      text: `✅ <b>Telegram connected</b>\n\nHi ${PEOPLE[who].name.replace('<', '&lt;').replace('>', '&gt;')}, you will now receive Invoice Tracker notifications here.` }]);
+    assert.ok(!('offset' in calls.find(c => c.method === 'getUpdates').body), 'nothing is marked as handled');
+    assert.equal(await admin.get(`telegramConnect/${u[who].uid}`), null, 'the code is used up');
+    assert.deepEqual(await check(u[who], code), { status: 'expired' });
+  }
+});
+
+test("connect: another person's code, an old code and group messages do nothing", async () => {
+  const before = await chatIdsInDb();
+  const { code: first } = await start(u.sales1);
+  const { code: second } = await start(u.sales1);
+  const { code: other } = await start(u.staff1);
+  assert.equal(new Set([first, second, other]).size, 3);
+  inbox({ text: `/start ${first}` }, { text: `/start ${other}` }, { chat: { id: -2002, type: 'group' }, text: `/start ${second}` },
+    { text: `/start ${second}x` }, { text: second });
+  assert.deepEqual(await check(u.sales1, first), { status: 'expired' }, 'replaced by the second');
+  assert.deepEqual(await check(u.sales1, other), { status: 'expired' });
+  assert.deepEqual(await check(u.sales1, second), { status: 'waiting' });
+  assert.deepEqual(await chatIdsInDb(), before);
+  for (const data of [null, {}, { code: '' }, { code: 5 }, { code: second, chatId: '2001' }, { code: second, uid: u.boss.uid }]) {
+    assert.equal(await call('telegramConnectCheck', u.sales1, data), 'INVALID_ARGUMENT', JSON.stringify(data));
+  }
+  assert.equal(await call('telegramConnectStart', u.sales1, { uid: u.boss.uid }), 'INVALID_ARGUMENT');
+});
+
+test('connect: the code expires after 15 minutes', async () => {
+  const { code } = await start(u.sales2);
+  const at = `telegramConnect/${u.sales2.uid}/expiresAt`, left = await admin.get(at) - Date.now();
+  assert.ok(left > 14 * 60e3 && left <= 15 * 60e3);
+  inbox({ text: `/start ${code}` });
+  await admin.set(at, Date.now() - 1);
+  assert.deepEqual(await check(u.sales2, code), { status: 'expired' });
+  assert.equal(await admin.get(`staff/${u.sales2.uid}/telegramChatId`), null);
+});
+
+test('connect: two checks at once confirm once', async () => {
+  const { code } = await start(u.sales2);
+  inbox({ text: `/start ${code}` });
+  const results = await Promise.all([1, 2, 3].map(() => check(u.sales2, code)));
+  assert.equal(results.filter(r => r.status === 'connected').length, 1);
+  assert.deepEqual(chats(), [String(NEW_CHAT)]);
+});
+
+test('connect: Telegram problems, and a limit apart from the alerts', async () => {
+  const { code } = await start(u.sales1);
+  const refuse = (code_, description) => { answer = () => [code_, { ok: false, error_code: code_, description }]; };
+  refuse(409, "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first");
+  assert.deepEqual(await check(u.sales1, code), { status: 'blocked' });
+  refuse(409, 'Conflict: terminated by other getUpdates request; make sure that only one bot instance is running');
+  assert.deepEqual(await check(u.sales1, code), { status: 'waiting' });
+  refuse(401, 'Unauthorized');
+  assert.equal(await start(u.sales1), 'UNAVAILABLE');
+
+  answer = () => null;
+  await admin.set(`telegramThrottle/connect_${u.sales1.uid}`, { windowStart: Date.now(), count: 40 });
+  assert.equal(await start(u.sales1), 'RESOURCE_EXHAUSTED');
+  assert.equal(await check(u.sales1, code), 'RESOURCE_EXHAUSTED');
+  assert.equal((await send(u.sales1, 'dateAdjNew')).sent, 2);
+});
+
 test('logs contain no token, chat ids or message text', async () => {
   await sleep(1500);                              // let the emulator print its last lines
   const log = fs.readFileSync(EMULATOR_LOG, 'utf8');
   assert.match(log, /Telegram comment by \w+: 5 sent, 0 failed/, 'the function log really is captured');
   assert.match(log, /Telegram test to one user: Bad Request: chat not found/);
   assert.ok(!log.includes(TOKEN));
-  const ours = log.split('\n').filter(l => /Telegram (test|\w+ by)/.test(l)).map(l => l.replace(/by \w+/, ''));
-  for (const l of ours) assert.ok(!/\b100\d\b|TEST-001/.test(l), l);
+  assert.ok(!/iht[0-9a-f]{24}/.test(log), 'a connect code was logged');
+  const ours = log.split('\n').filter(l => /Telegram (test|connected|\w+ by)/.test(l)).map(l => l.replace(/by \w+/, ''));
+  for (const l of ours) assert.ok(!/\b[12]00\d\b|TEST-001/.test(l), l);
 });

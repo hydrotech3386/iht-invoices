@@ -1529,7 +1529,7 @@
 const STORAGE_KEY = 'hydrotech_invoices_v1';
 
 // Bumped on every deploy. Shown in the header so a user can read back which build they have.
-const APP_BUILD = '2026.12.28.0200';
+const APP_BUILD = '2026.12.28.0300';
 let session      = null;
 let sessionWatchInterval = null;
 let commentsId   = null;
@@ -1935,6 +1935,7 @@ async function restoreSession(authUser) {
 
 // message: shown on the sign-in screen when the app, not the user, ended the session.
 function logout(message) {
+  stopTelegramConnect();
   if (sessionWatchInterval) { clearInterval(sessionWatchInterval); sessionWatchInterval = null; }
   // Release the session marker only on a normal logout. If another device took over,
   // the marker is that device's, and clearing it would sign it out as well.
@@ -8469,32 +8470,121 @@ async function openProfileModal() {
     <div class="section-divider">Linked Devices</div>
     <div style="background:#0d1628;border-radius:7px;padding:4px 12px;margin-bottom:10px">${deviceRows}</div>
     <div class="section-divider">Telegram Notifications</div>
-    <div style="background:#0d1628;border-radius:7px;padding:10px 12px;margin-bottom:10px">
-      <div style="font-size:12px;line-height:1.5">${session.telegramChatId
-        ? `<span style="color:#5dfc8d">✅ Alerts go to your Telegram</span>
-           <button onclick="testUserTelegram(session.uid,this)" style="margin-left:6px;font-size:11px;padding:2px 8px;background:#1a6fa8;border:none;color:#fff;border-radius:4px;cursor:pointer">Send me a test</button>`
-        : `<span style="color:#f39c12">No Telegram Chat ID saved — you only get notifications inside the app (🔔).</span>${
-            canManageUsers() ? '' : '<br><span style="color:#7f97b3">Contact admin to add yours.</span>'}`}</div>
+    <div id="tgConnectBox" style="background:#0d1628;border-radius:7px;padding:10px 12px;margin-bottom:10px">
+      <div id="tgConnectStatus" style="font-size:13px;margin-bottom:8px">${telegramStatusHtml()}</div>
+      <div id="tgConnectAction"><span style="color:#7f97b3;font-size:12px">Loading…</span></div>
     </div>
-    ${canManageUsers() ? `<div class="form-row">
-      <label>Your Telegram Chat ID</label>
-      <input type="text" id="myTelegramId" placeholder="e.g. 123456789"
-        value="${escHtml(session.telegramChatId)}" inputmode="numeric">
-    </div>
-    <p style="font-size:12px;color:#7f97b3;margin-top:6px;line-height:1.5">
-      Open Telegram → search <b style="color:#4fc3f7">@userinfobot</b> → press Start. It replies with your ID number.
-      Also open the company's alert bot and press Start, or it cannot message you.
-    </p>` : ''}`;
-  document.getElementById('profileSaveBtn').style.display = canManageUsers() ? '' : 'none';
+    <details style="margin-top:4px">
+      <summary style="font-size:12px;color:#7f97b3;cursor:pointer">Enter Chat ID manually</summary>
+      <div class="form-row" style="margin-top:8px">
+        <label>Your Telegram Chat ID</label>
+        <input type="text" id="myTelegramId" placeholder="e.g. 123456789"
+          value="${escHtml(session.telegramChatId)}" inputmode="numeric">
+      </div>
+      <p style="font-size:12px;color:#7f97b3;margin-top:6px;line-height:1.5">
+        Open Telegram → search <b style="color:#4fc3f7">@userinfobot</b> → press Start. It replies with your ID number.
+        Then press <b>Save</b> below. Leave it empty and press <b>Save</b> to stop Telegram alerts.
+      </p>
+    </details>`;
+  prepareTelegramConnect();
 }
 function closeProfileModal() {
   document.getElementById('profileBg').classList.remove('open');
+  stopTelegramConnect();
 }
 
-// The rules let only management/admin write telegramChatId.
+function telegramStatusHtml() {
+  return session.telegramChatId
+    ? `<span style="color:#5dfc8d">✅ Connected</span> <span style="color:#7f97b3;font-size:11px">(Chat ID ${escHtml(session.telegramChatId)})</span>
+       <button onclick="testUserTelegram(session.uid,this)" style="margin-left:6px;font-size:11px;padding:2px 8px;background:#1a6fa8;border:none;color:#fff;border-radius:4px;cursor:pointer">Send me a test</button>`
+    : '<span style="color:#e94560">Not connected — you only get notifications inside the app.</span>';
+}
+
+// ---- Connect Telegram (no copying Chat IDs) ----
+// The user opens t.me/<bot>?start=<one-time code> and presses START. The server issues the
+// code, finds that message, saves the chat id on the user's own record and confirms it there.
+let tgConnect = null;   // { code, timer, until, busy }
+let tgConnectSeq = 0;   // so a slow answer cannot fill a Profile that was closed or reopened
+async function prepareTelegramConnect(note) {
+  const seq = ++tgConnectSeq;
+  let started = null, problem = null;
+  try { started = await callFunction('telegramConnectStart', {}); } catch (e) { problem = e; }
+  const box = document.getElementById('tgConnectAction');
+  if (!box || seq !== tgConnectSeq) return;
+  if (problem) {
+    box.innerHTML = `<span style="color:#e94560;font-size:12px">${problem.code === 'functions/failed-precondition'
+      ? 'Telegram is not set up yet — contact admin.'
+      : 'Cannot reach Telegram right now. Try again later, or enter your Chat ID manually below.'}</span>`;
+    return;
+  }
+  tgConnect = { code: started.code, timer: null, until: 0 };
+  const bot = escHtml(started.bot);
+  const label = session.telegramChatId ? '🔄 Reconnect Telegram' : '✈ Connect Telegram';
+  // A real link (not window.open after an await) so phones open the Telegram app reliably.
+  box.innerHTML = `
+    <a href="https://t.me/${bot}?start=${escHtml(started.code)}" target="_blank" rel="noopener" onclick="beginTelegramConnect()"
+       style="display:inline-block;background:#229ED9;color:#fff;text-decoration:none;border-radius:6px;padding:8px 16px;font-weight:600;font-size:13px">${label}</a>
+    <div style="font-size:11px;color:#7f97b3;margin-top:6px;line-height:1.5">
+      Opens <b style="color:#4fc3f7">@${bot}</b> in Telegram. Press <b>START</b> there, then come back to this page.
+    </div>
+    <div id="tgConnectWait" style="display:${note ? '' : 'none'};margin-top:8px;font-size:12px;color:#f39c12">${note || ''}</div>`;
+}
+const TG_TIMED_OUT = '<span style="color:#e94560">Timed out. Tap Connect Telegram again and press START in Telegram.</span>';
+function beginTelegramConnect() {
+  if (!tgConnect) return;
+  tgConnect.until = Date.now() + 3 * 60 * 1000;
+  const w = document.getElementById('tgConnectWait');
+  if (w) {
+    w.style.display = '';
+    w.innerHTML = `⏳ Waiting for you to press START in Telegram…
+      <button onclick="pollTelegramConnect()" style="margin-left:6px;font-size:11px;padding:2px 8px;background:#1a6fa8;border:none;color:#fff;border-radius:4px;cursor:pointer">I pressed START</button>`;
+  }
+  clearInterval(tgConnect.timer);
+  tgConnect.timer = setInterval(pollTelegramConnect, 3000);
+}
+function stopTelegramConnect() {
+  if (tgConnect) clearInterval(tgConnect.timer);
+  tgConnect = null;
+  tgConnectSeq++;
+}
+async function pollTelegramConnect() {
+  const c = tgConnect;
+  if (!c || c.busy || !session) return;
+  const show = html => { const w = document.getElementById('tgConnectWait'); if (w && tgConnect === c) w.innerHTML = html; };
+  const stop = () => { clearInterval(c.timer); c.timer = null; };
+  if (c.until && Date.now() > c.until) { stop(); show(TG_TIMED_OUT); return; }
+  c.busy = true;
+  const me = session;
+  try {
+    const r = await callFunction('telegramConnectCheck', { code: c.code });
+    if (r.status === 'connected') {
+      stop();
+      me.telegramChatId = r.chatId;                  // saved by the server, even if Profile was closed meanwhile
+      if (tgConnect !== c) return;
+      document.getElementById('tgConnectStatus').innerHTML = telegramStatusHtml();
+      document.getElementById('myTelegramId').value = r.chatId;
+      show('<span style="color:#5dfc8d">Done! Check Telegram for a confirmation message.</span>');
+      tgConnect = null;
+    } else if (r.status === 'blocked') {
+      stop();
+      show('<span style="color:#e94560">This bot is set up in a way that blocks automatic connect. Please enter your Chat ID manually below.</span>');
+    } else if (r.status === 'expired') {
+      stop();
+      if (tgConnect === c) prepareTelegramConnect(TG_TIMED_OUT);     // the link needs a new code
+    }
+  } catch (e) {
+    // Network hiccup — keep polling until timeout
+  } finally { c.busy = false; }
+}
+// Phones often pause the page while Telegram is open — check as soon as it's back.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && tgConnect && tgConnect.timer) pollTelegramConnect();
+});
+// Everyone may set their own chat id; the rules check the format and that it is their own record.
 async function saveMyTelegram() {
-  if (!canManageUsers()) return;
+  if (!session) return;
   const chatId = document.getElementById('myTelegramId').value.trim() || null;
+  if (chatId && !/^-?[0-9]{1,20}$/.test(chatId)) { alert('A Telegram Chat ID is a number, e.g. 123456789.'); return; }
   try {
     await usersRef.child(session.uid).update({ telegramChatId: chatId });
   } catch (e) { alert('Could not save: ' + e.message); return; }

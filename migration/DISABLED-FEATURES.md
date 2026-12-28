@@ -30,8 +30,7 @@ server-side Cloud Function"* and has a `// TODO:` in the code.
 
 | Feature | Now |
 |---|---|
-| "Request to change" device in ⚙ Profile | Staff ask Management, who unlinks the device in Users. The rules let people write only `activeSession`, `lastNotifRead`, `linkedDesktop` and `linkedMobile` on their own record. |
-| Entering your own Telegram chat ID | Management/admin only, for the same reason |
+| "Request to change" device in ⚙ Profile | Staff ask Management, who unlinks the device in Users. The rules let people write only `activeSession`, `lastNotifRead`, `linkedDesktop`, `linkedMobile` and `telegramChatId` on their own record. |
 | Register / request access | Removed. An administrator creates accounts. |
 
 ## Still working
@@ -40,12 +39,13 @@ server-side Cloud Function"* and has a `// TODO:` in the code.
 - Telegram alerts (new or updated invoice, payment, comment, requests, stock reservations, backup
   reminder) and both Test buttons in Users. The `telegramSend` and `telegramTest` functions send them;
   the bot token is only in `functions/.env`.
+- Connect Telegram in ⚙ Profile (`telegramConnectStart`, `telegramConnectCheck`). It needs a bot without a
+  webhook. Everyone can also type in, change or clear their own chat ID there.
 
 Telegram features that stay removed:
 
 - The salesman overdue summary is in-app only.
-- "Connect Telegram" and the bot token box are gone. Management/admin type their own chat ID in
-  ⚙ Profile; for anyone else an administrator sets `telegramChatId` on their `/staff` record.
+- The bot token box is gone: the token is set on the server.
 
 The daily Telegram payment reminder is retired and removed. The monthly overdue email
 (`monthlyOverdueEmail`) covers outstanding payments.

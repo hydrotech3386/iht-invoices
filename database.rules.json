@@ -21,6 +21,10 @@
           ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
           ".validate": "newData.isNumber()"
         },
+        "telegramChatId": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().matches(/^-?[0-9]{1,20}$/)"
+        },
         "linkedDesktop": {
           ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
           ".validate": "newData.hasChildren(['id'])",
@@ -154,6 +158,10 @@
       ".write": false
     },
     "resetThrottle": {
+      ".read": false,
+      ".write": false
+    },
+    "telegramConnect": {
       ".read": false,
       ".write": false
     },

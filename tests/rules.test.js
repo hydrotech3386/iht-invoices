@@ -6,8 +6,10 @@ const { admin, reset, signUp, signInAnonymously, canRead, canWrite, canUpdate } 
 const SECRETS = ['appSettings/claudeApiKey', 'appSettings/telegramBotToken', 'appSettings/googleApiKey'];
 const SETTINGS = ['sites', 'commAdjustments', 'commSchemes', 'handlingFees', 'transportRate', 'transportMin',
                   'transportCache', 'lastBackupReminder', 'overdueSummary', 'overdueEmailLastRun'];
+// invoiceUsers was deleted and has no rule of its own; it must stay closed by default.
 const LOCKED = ['invoiceUsers', 'secrets', 'invoiceNotifications', 'users', 'schedule', 'requests', 'notifications',
-                'resetThrottle', 'resetThrottle/_global', 'aiRateLimit'];
+                'resetThrottle', 'resetThrottle/_global', 'aiRateLimit', 'aiRateLimit/someone',
+                'telegramThrottle', 'telegramThrottle/someone', 'telegramConnect', 'telegramConnect/someone'];
 const EVERYTHING = ['', 'invoices', 'staff', 'salesmanClaims', 'salesmanLists', 'stock', 'notificationLog',
                     'appSettings', 'appSettings/sites', 'deviceRequests', ...SECRETS, ...LOCKED];
 const u = {};
@@ -65,8 +67,38 @@ describe('no access without active staff', () => {
       await no('activate self', canWrite(u[who], `${own}/role`, 'admin'));
       await no('create or replace own record', canWrite(u[who], own, { name: 'x', role: 'admin' }));
       await no('write own activeSession', canWrite(u[who], `${own}/activeSession`, 'token'));
+      await no('set own chat id', canWrite(u[who], `${own}/telegramChatId`, '1001'));
+      await no('clear own chat id', canWrite(u[who], `${own}/telegramChatId`, null));
     });
   }
+});
+
+describe('own Telegram chat id', () => {
+  for (const who of ['management', 'admin', 'account', 'salesman1', 'staff', 'oldCase']) {
+    test(who, async () => {
+      const own = `staff/${u[who].uid}/telegramChatId`;
+      await yes('set', canWrite(u[who], own, '1001'));
+      await yes('change, the way the app does', canUpdate(u[who], `staff/${u[who].uid}`, { telegramChatId: '-1001234567890' }));
+      for (const bad of ['', 'x', '12a', '@name', '--5', '5-', ' 5', '1.5', '1'.repeat(21), 1001, true, { id: '1001' }]) {
+        await no(`value ${JSON.stringify(bad)}`, canWrite(u[who], own, bad));
+      }
+      assert.equal(await admin.get(own), '-1001234567890');
+      await yes('clear', canUpdate(u[who], `staff/${u[who].uid}`, { telegramChatId: null }));
+      assert.equal(await admin.get(own), null);
+      await no('smuggle in a role', canUpdate(u[who === 'management' || who === 'admin' ? 'account' : who],
+        `staff/${u[who === 'management' || who === 'admin' ? 'account' : who].uid}`, { telegramChatId: '1001', role: 'admin' }));
+    });
+  }
+  test("someone else's: management and admin only", async () => {
+    const other = `staff/${u.salesman2.uid}/telegramChatId`;
+    for (const who of ['account', 'salesman1', 'staff', 'pending', 'suspended', 'noRecord', 'anonymous']) {
+      await no(`${who} sets`, canWrite(u[who], other, '1001'));
+      await no(`${who} clears`, canWrite(u[who], other, null));
+    }
+    await no('not signed in', canWrite(null, other, '1001'));
+    for (const who of ['management', 'admin']) await yes(who, canWrite(u[who], other, '1001'));
+    await no('management, not a number', canWrite(u.management, other, 'x'));
+  });
 });
 
 describe('salesman', () => {

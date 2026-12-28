@@ -6,7 +6,7 @@
       ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin)$/i)",
       "$uid": {
         ".read": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && auth.uid === $uid",
-        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ((auth.uid === $uid && !data.exists() && newData.child('role').val() === 'pending' && newData.child('email').val() === auth.token.email && newData.child('name').isString() && newData.child('name').val().matches(/^[^<>\"]{1,80}$/) && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now && !newData.hasChild('activeSession') && !newData.hasChild('lastNotifRead') && !newData.hasChild('linkedDesktop') && !newData.hasChild('linkedMobile')) || root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin)$/i))",
+        ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && ((auth.uid === $uid && !data.exists() && newData.child('role').val() === 'pending' && newData.child('email').val() === auth.token.email && newData.child('name').isString() && newData.child('name').val().matches(/^[^<>\"]{1,80}$/) && newData.child('createdAt').isNumber() && newData.child('createdAt').val() <= now && !newData.hasChild('activeSession') && !newData.hasChild('telegramChatId') && !newData.hasChild('lastNotifRead') && !newData.hasChild('linkedDesktop') && !newData.hasChild('linkedMobile')) || root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin)$/i))",
         "name": {
           ".validate": true
         },
@@ -32,6 +32,10 @@
         "lastNotifRead": {
           ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
           ".validate": "newData.isNumber()"
+        },
+        "telegramChatId": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
+          ".validate": "newData.isString() && newData.val().matches(/^-?[0-9]{1,20}$/)"
         },
         "linkedDesktop": {
           ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && auth.uid === $uid",
@@ -161,15 +165,19 @@
         ".write": "auth != null && auth.token.firebase.sign_in_provider != 'anonymous' && root.child('staff').child(auth.uid).child('role').val().matches(/^(management|admin|account|salesman|staff)$/i) && !data.exists() && newData.exists()"
       }
     },
-    "invoiceUsers": {
-      ".read": false,
-      ".write": false
-    },
     "secrets": {
       ".read": false,
       ".write": false
     },
     "resetThrottle": {
+      ".read": false,
+      ".write": false
+    },
+    "telegramConnect": {
+      ".read": false,
+      ".write": false
+    },
+    "telegramThrottle": {
       ".read": false,
       ".write": false
     },

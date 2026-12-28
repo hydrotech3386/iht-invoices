@@ -11,7 +11,7 @@ const { PROJECT, PASSWORD, admin, reset, signUp, canRead, canWrite } = require('
 const URL_ = `http://127.0.0.1:5001/${PROJECT}/asia-southeast1/sendPasswordReset`;
 const APP = 'https://hydrotech3386.github.io';
 const { RESET_MAIL_CAPTURE, EMULATOR_LOG } = process.env;
-if (!RESET_MAIL_CAPTURE || !EMULATOR_LOG) throw new Error('Run with "npm run test:reset".');
+if (!RESET_MAIL_CAPTURE || !EMULATOR_LOG) throw new Error('Run with "npm run test:functions".');
 
 const EMAIL = 'person@example.com';
 const keyOf = email => crypto.createHash('sha256').update(email).digest('hex');

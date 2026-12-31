@@ -82,7 +82,7 @@ Needs Node 20+, the Firebase CLI and Java 21. Everything runs on the local emula
 
 ```sh
 cd functions && npm ci && cd ../migration && npm install && cd ../tests && npm install
-npm test                       # rules + migration script + AI functions + reset email + Telegram
+npm test                       # app (commission hold) + rules + migration script + AI functions + reset email + Telegram
 ```
 
 To open the app against the emulators:

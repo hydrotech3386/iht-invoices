@@ -367,6 +367,11 @@
   .adj-badge{display:inline-block;font-size:9px;font-weight:700;background:#1a3a5c;color:#4fc3f7;border:1px solid #2980b9;border-radius:3px;padding:1px 4px;margin-right:3px;letter-spacing:.3px}
   .adj-pending-badge{display:inline-block;font-size:9px;font-weight:700;background:#3d2600;color:#f39c12;border:1px solid #e67e22;border-radius:3px;padding:1px 4px;letter-spacing:.3px}
   .cn-badge{display:inline-block;font-size:9px;font-weight:700;background:#3d0010;color:#e94560;border:1px solid #c0392b;border-radius:3px;padding:1px 4px;letter-spacing:.3px}
+  .comm-held-badge{display:inline-block;font-size:9px;font-weight:700;background:#3d2600;color:#f39c12;border:1px solid #e67e22;border-radius:3px;padding:1px 4px;letter-spacing:.3px;white-space:nowrap}
+  .comm-released-tag{display:inline-block;font-size:9px;font-weight:700;background:#1a3a1a;color:#5dfc8d;border:1px solid #27ae60;border-radius:3px;padding:1px 4px;letter-spacing:.3px;white-space:nowrap}
+  .comm-held-hd{color:#f39c12}
+  .comm-held-note{font-size:11px;color:#7f97b3;padding:6px 0}
+  .comm-held-scroll{overflow-x:auto}
   .adj-date-box{margin-top:2px;font-size:11px;color:#4fc3f7}
   .btn-adj-req{background:#1a6fa8;border:none;border-radius:5px;cursor:pointer;font-size:11px;font-weight:700;padding:4px 9px;margin-left:3px;color:#fff}
   .btn-adj-req:hover{filter:brightness(1.2)}
@@ -633,6 +638,7 @@
     <button class="status-tab" data-status="partial" onclick="setFilter('partial')">Partial</button>
     <button class="status-tab" data-status="paid" onclick="setFilter('paid')">Paid</button>
     <button class="status-tab nocost" id="noCostBtn" onclick="toggleNoCostFilter()" title="Only invoices with no cost recorded yet">No cost<span class="cnt" id="noCostCount"></span></button>
+    <button class="status-tab nocost" id="commHeldBtn" onclick="toggleCommHeldFilter()" title="Only invoices whose commission is on hold">Comm held<span class="cnt" id="commHeldCount"></span></button>
   </div>
   <select class="filter-select" id="salesmanFilter" onchange="renderSummary();renderList()">
     <option value="">All Agents</option>
@@ -1031,6 +1037,13 @@
       </select>
       <div id="commShareHint" style="font-size:11px;color:#7f97b3;margin-top:5px;min-height:15px"></div>
     </div>
+    <div id="commHoldSection" style="display:none;margin-top:8px">
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;color:#ccc">
+        <input type="checkbox" id="fCommHold" style="width:15px;height:15px;cursor:pointer;flex-shrink:0">
+        Deposit – order not complete (hold commission)
+      </label>
+      <div id="commHoldHint" style="font-size:11px;color:#7f97b3;margin-top:4px"></div>
+    </div>
     <div class="section-divider" style="margin-top:14px;display:flex;justify-content:space-between;align-items:center">
       <span>Transport Cost</span>
       <button onclick="openCacheManager()" style="background:none;border:none;color:#4fc3f7;font-size:11px;cursor:pointer;padding:0;text-decoration:underline">Manage Cache</button>
@@ -1248,9 +1261,10 @@
       <h2 style="margin:0">📊 Agent Report</h2>
       <button onclick="document.getElementById('commissionBg').classList.remove('open')" style="background:none;border:none;color:#aaa;font-size:22px;cursor:pointer;line-height:1;padding:0 4px">&times;</button>
     </div>
-    <div class="comm-tabs">
+    <div class="comm-tabs" style="flex-wrap:wrap">
       <button class="comm-tab active" id="commTabSummary" onclick="switchCommTab('summary')">Summary</button>
       <button class="comm-tab" id="commTabCommission" onclick="switchCommTab('commission')">Commission</button>
+      <button class="comm-tab" id="commTabHeld" onclick="switchCommTab('held')">All held</button>
       <span style="flex:1"></span>
       <button id="bulkTagBtn" onclick="openBulkCommTag()" style="background:#8e44ad;border:none;color:#fff;border-radius:6px;padding:5px 12px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap">🤝 Set Sharing</button>
     </div>
@@ -1553,7 +1567,7 @@
 const STORAGE_KEY = 'hydrotech_invoices_v1';
 
 // Bumped on every deploy. Shown in the header so a user can read back which build they have.
-const APP_BUILD = '2026.12.28.0400';
+const APP_BUILD = '2026.12.31.0100';
 let session      = null;
 let sessionWatchInterval = null;
 let commentsId   = null;
@@ -1562,6 +1576,7 @@ let dateAdjId       = null;
 let costReviewId    = null;
 let adjPendingFilter = false;
 let noCostFilter = false;   // admin/management: only invoices with no cost recorded
+let commHeldFilter = false; // admin/management: only invoices whose commission is on hold
 // Shared, NON-SECRET settings only. Each key is read and written at its own path:
 // the rules grant nothing on the appSettings root, and API keys / bot tokens in
 // there are not readable by any client.
@@ -2394,6 +2409,7 @@ function goToInvoice(id) {
   if (month) document.getElementById('monthFilter').value = month;
   document.getElementById('salesmanFilter').value = '';
   document.getElementById('searchBox').value = '';
+  setCommHeldFilter(false);
   setFilter('all');
   setTimeout(() => {
     const el = document.querySelector(`[data-inv-id="${id}"]`);
@@ -2457,6 +2473,7 @@ function getFilteredInvoices() {
     if (mF && !(inv.invoiceDate||'').startsWith(mF)) return false;
     if (adjPendingFilter && !(inv.dateAdjReq && inv.dateAdjReq.status==='pending')) return false;
     if (noCostFilter && totalCost(inv) > 0) return false;
+    if (commHeldFilter && canEditCost() && !inv.commHold) return false;
     if (search) {
       const tp = totalPayable(inv);
       const hay = [inv.invoiceNo,inv.customer,inv.contact,inv.projectRef,inv.salesman,inv.notes,String(tp),tp.toFixed(2)].join(' ').toLowerCase();
@@ -2480,6 +2497,11 @@ function renderList() {
   if (ncEl) {
     const n = items.filter(inv => totalCost(inv) <= 0).length;
     ncEl.textContent = n ? ' (' + n + ')' : '';
+  }
+  const chEl = document.getElementById('commHeldCount');
+  if (chEl) {
+    const n = items.filter(inv => inv.commHold).length;
+    chEl.textContent = n ? ' (' + n + ')' : '';
   }
   const sort = document.getElementById('sortFilter').value;
 
@@ -2582,7 +2604,7 @@ function renderList() {
 
     rows += `<tr class="${rowCls} inv-clickable" data-inv-id="${inv.id}" onclick="if(!event.target.closest('button,a'))openInvoiceDetail('${inv.id}')">
       <td class="td-date">${dateDisplay}</td>
-      <td class="td-invno">${inv.invoiceNo||'—'} <span class="status-badge ${badgeS}" style="font-size:9px;padding:1px 4px;vertical-align:middle">${statusLabel(badgeS)}</span>${inv.notes ? `<span class="inv-notes-dot" title="Has notes/remarks"></span>` : ''}</td>
+      <td class="td-invno">${inv.invoiceNo||'—'} <span class="status-badge ${badgeS}" style="font-size:9px;padding:1px 4px;vertical-align:middle">${statusLabel(badgeS)}</span>${inv.notes ? `<span class="inv-notes-dot" title="Has notes/remarks"></span>` : ''}${commHeldBadge(inv)}</td>
       <td class="td-customer" title="${inv.customer||''}">${inv.customer||'—'}</td>
       <td class="td-po" title="${inv.projectRef||''}">${inv.projectRef||''}</td>
       <td class="td-agent">${inv.salesman||'—'}</td>
@@ -2690,6 +2712,7 @@ function buildCardsHTML(items, showPay, showEdit, groupByMonth) {
         <span>${fmtDate(inv.invoiceDate)}</span>
         ${daysPill}
         ${inv.term && inv.term!=='C.O.D' ? `<span style="color:#666">${inv.term}</span>` : ''}
+        ${commHeldBadge(inv)}
       </div>
       ${cnTotal>0 ? `<div style="font-size:11px;margin-top:2px"><span class="cn-badge">CN -${fmtRM(cnTotal)}</span></div>` : ''}
       ${s==='partial' ? `<div class="inv-card-bal">Balance: ${fmtRM(bal)}</div>` : ''}
@@ -3010,9 +3033,20 @@ function deleteCN(invId, idx) {
 // ---- Commission Report ----
 function switchCommTab(tab) {
   commTab = tab;
-  document.getElementById('commTabSummary').classList.toggle('active', tab==='summary');
-  document.getElementById('commTabCommission').classList.toggle('active', tab==='commission');
+  updateCommTabs();
   renderCommission();
+}
+function updateCommTabs() {
+  // The held list is for admin/management only, like the rest of commission control.
+  if (commTab === 'held' && !canEditCost()) commTab = 'summary';
+  document.getElementById('commTabSummary').classList.toggle('active', commTab==='summary');
+  document.getElementById('commTabCommission').classList.toggle('active', commTab==='commission');
+  const held = document.getElementById('commTabHeld');
+  held.classList.toggle('active', commTab==='held');
+  held.style.display = canEditCost() ? '' : 'none';
+  // "All held" covers every month and status, so those two filters do not apply to it.
+  document.getElementById('commissionMonth').style.display = commTab==='held' ? 'none' : '';
+  document.getElementById('commissionStatusFilter').style.display = commTab==='held' ? 'none' : '';
 }
 
 let costModalId = null;
@@ -3044,6 +3078,7 @@ function openCostModal(id) {
   initTransportCalc(inv.customer);
   initHandling(inv);
   renderCommSchemeField(inv.commScheme || '');
+  renderCommHoldField(inv);
   document.getElementById('costModalBg').classList.add('open');
   setTimeout(() => { const f = list.querySelector('.cost-item-desc'); if (f) f.focus(); }, 100);
 }
@@ -6013,6 +6048,7 @@ function saveCostModal() {
 
   // Delivery destination lives on the invoice — a site is per-delivery, not per-customer
   inv.commScheme = document.getElementById('fCommScheme').value || '';
+  saveCommHoldField(inv);
   inv.deliverTo = currentDeliverTo;
   inv.handling = currentHandling.filter(h => h.cat && h.qty > 0);
   if (currentSiteLoc && typeof currentSiteLoc.lat === 'number') inv.siteLocation = currentSiteLoc;
@@ -6049,6 +6085,7 @@ function describeFilters() {
   if (search) parts.push('Search: "' + search + '"');
   if (adjPendingFilter) parts.push('Pending date adjustments only');
   if (noCostFilter) parts.push('No cost recorded');
+  if (commHeldFilter && canEditCost()) parts.push('Commission held');
   return parts.join('   ·   ');
 }
 function exportFileStem() {
@@ -6430,8 +6467,7 @@ function openCommission() {
     state.salesmen.map(s => `<option value="${s}"${s===curSm?' selected':''}>${s}</option>`).join('');
   const btBtn = document.getElementById('bulkTagBtn');
   if (btBtn) btBtn.style.display = canEditCost() ? '' : 'none';
-  document.getElementById('commTabSummary').classList.toggle('active', commTab==='summary');
-  document.getElementById('commTabCommission').classList.toggle('active', commTab==='commission');
+  updateCommTabs();
   document.getElementById('commissionBg').classList.add('open');
   renderCommission();
   setTimeout(() => { if (document.activeElement) document.activeElement.blur(); }, 50);
@@ -6445,6 +6481,7 @@ function matchesPeriod(inv, month) {
 
 function renderCommission() {
   if (commTab === 'commission') { renderCommissionPage(); return; }
+  if (commTab === 'held') { renderAllHeld(); return; }
 
   const month = document.getElementById('commissionMonth').value;
   const stF = document.getElementById('commissionStatusFilter').value;
@@ -6636,6 +6673,145 @@ function onCommSchemeChange() {
   const unpaid = 100 - parts.reduce((s, p) => s + p.pct, 0);
   hint.innerHTML = txt + (unpaid > 0
     ? ` <span style="color:#f39c12">· ${unpaid}% unassigned (no agent on this invoice)</span>` : '');
+}
+
+// ---- Commission hold (deposit invoices) ----
+// An advance-deposit invoice earns no commission until the order is complete.
+//   commHold (bool), commHoldAt, commHoldReleasedAt (YYYY-MM-DD), commHoldReleasedBy (name)
+// A released invoice counts in its original invoice month again. Only
+// admin/management set this, and only an actual change of the tickbox writes
+// these fields; every other save path leaves them alone.
+function setCommHold(inv, hold, today, by) {
+  if (!!inv.commHold === hold) return false;
+  inv.commHold = hold;
+  if (hold) {
+    inv.commHoldAt = today;
+  } else {
+    inv.commHoldReleasedAt = today;
+    inv.commHoldReleasedBy = by;
+  }
+  return true;
+}
+function renderCommHoldField(inv) {
+  const box = document.getElementById('fCommHold');
+  document.getElementById('commHoldSection').style.display = canEditCost() ? '' : 'none';
+  box.checked = !!inv.commHold;
+  box.dataset.was = inv.commHold ? '1' : '';
+  document.getElementById('commHoldHint').textContent = inv.commHold
+    ? 'On hold since ' + fmtDatePadded(inv.commHoldAt || inv.invoiceDate) + '. Untick when the order is complete.'
+    : inv.commHoldReleasedAt
+      ? 'Released ' + fmtDatePadded(inv.commHoldReleasedAt) + (inv.commHoldReleasedBy ? ' by ' + inv.commHoldReleasedBy : '')
+      : 'Commission is not counted while this is ticked. Once unticked, it counts in the original invoice month.';
+}
+function saveCommHoldField(inv) {
+  if (!canEditCost()) return;
+  const box = document.getElementById('fCommHold');
+  // Compare with what the modal opened with: someone else may have changed the
+  // invoice meanwhile, and an untouched tickbox must not undo that.
+  if (box.checked === (box.dataset.was === '1')) return;
+  setCommHold(inv, box.checked, isoToday(), session.name || session.email || '');
+}
+function fmtDatePadded(d) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d || '');
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : '—';
+}
+function commHeldBadge(inv) {
+  return inv.commHold && canEditCost()
+    ? ' <span class="comm-held-badge" title="Deposit – order not complete, commission on hold">Comm held</span>' : '';
+}
+function commReleasedTag(inv) {
+  return !inv.commHold && inv.commHoldReleasedAt
+    ? `<div style="margin-top:2px"><span class="comm-released-tag">Released ${fmtDatePadded(inv.commHoldReleasedAt)}</span></div>` : '';
+}
+// Whole calendar months the commission has been on hold. A month also counts as
+// complete on the last day of a shorter month (31 Jan to 28 Feb is one month).
+function monthsHeld(inv, today) {
+  const from = (inv.commHoldAt || inv.invoiceDate || '').split('-').map(Number);
+  const to = today.split('-').map(Number);
+  if (from.length < 3) return null;
+  const lastDay = new Date(to[0], to[1], 0).getDate();
+  const full = to[2] >= from[2] || to[2] === lastDay;
+  return Math.max(0, (to[0] - from[0]) * 12 + (to[1] - from[1]) - (full ? 0 : 1));
+}
+// Held invoices, oldest invoice first, with what each person would earn on the
+// payments received so far. `person` limits it to that person's own share.
+function heldCommissions(invs, person) {
+  return invs.filter(inv => inv.commHold)
+    .map(inv => {
+      const c = invoiceCommission(inv);
+      const parts = person ? c.parts.filter(e => e.part.person === person) : c.parts;
+      return { inv, hasCost: c.hasCost, parts, total: parts.reduce((s, e) => s + e.total, 0) };
+    })
+    .filter(h => h.parts.length || !person)
+    .sort((a, b) => (a.inv.invoiceDate || '').localeCompare(b.inv.invoiceDate || '') ||
+                    (a.inv.invoiceNo || '').localeCompare(b.inv.invoiceNo || ''));
+}
+const _escHeld = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+function heldInvLink(inv) {
+  return `<span style="color:#4fc3f7;font-weight:700;cursor:pointer;text-decoration:underline" onclick="goToInvoice('${inv.id}')" title="Go to invoice">${_escHeld(inv.invoiceNo || '—')}</span>`;
+}
+function heldAmountCell(h, amount) {
+  const note = t => `<span style="color:#e67e22;font-size:11px;font-style:italic">${t}</span>`;
+  if (!h.hasCost) return note('Pending cost');
+  return fmtRM(amount) + ((h.inv.payments || []).length ? '' : `<div>${note('No payments yet')}</div>`);
+}
+// The month's held invoices, shown under the Commission tab but never totalled into it.
+function heldSectionHtml(held) {
+  if (!held.length) return '';
+  const rows = held.map(h => {
+    const parts = h.parts.length ? h.parts : [null];
+    return parts.map((e, i) => `<tr class="inv-row">${i ? '' : `
+        <td rowspan="${parts.length}">${heldInvLink(h.inv)}</td>
+        <td rowspan="${parts.length}" style="color:#aaa">${_escHeld(h.inv.customer || '—')}</td>
+        <td class="r" rowspan="${parts.length}">${fmtDatePadded(h.inv.invoiceDate)}</td>
+        <td class="r" rowspan="${parts.length}">${fmtRM(totalPayable(h.inv))}</td>
+        <td class="r" rowspan="${parts.length}">${fmtDatePadded(h.inv.commHoldAt)}</td>`}
+        <td>${e ? _escHeld(e.part.person) : '—'}</td>
+        <td class="c" style="color:#b07cd6;font-size:10px;font-weight:700">${e ? _escHeld(commShareLabel(e.part)) || '—' : '—'}</td>
+        <td class="r" style="color:#f39c12;font-weight:700">${e ? heldAmountCell(h, e.total) : '—'}</td>
+      </tr>`).join('');
+  }).join('');
+  return `<div class="comm-section" id="commHeldSection" style="margin-top:20px">
+    <div class="comm-section-hd comm-held-hd">Held – order not complete — ${held.length} invoice(s)</div>
+    <div class="comm-held-note">Not included in any total above. Counts in this invoice month once the hold is unticked.</div>
+    <div class="comm-held-scroll"><table class="comm-detail-table">
+      <thead><tr><th>Invoice</th><th>Customer</th><th class="r">Invoice Date</th><th class="r">Amount</th>
+        <th class="r">Held Since</th><th>Agent</th><th class="c">Share</th><th class="r">Would Earn</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr class="comm-total-row"><td colspan="7" style="text-align:right">Held commission (not counted)</td>
+        <td class="r">${fmtRM(held.reduce((s, h) => s + h.total, 0))}</td></tr></tfoot>
+    </table></div>
+  </div>`;
+}
+// "All held" tab: every held invoice in every month, so none is forgotten.
+function renderAllHeld() {
+  const content = document.getElementById('commissionContent');
+  if (!canEditCost()) { content.innerHTML = ''; return; }
+  const held = heldCommissions(state.invoices, document.getElementById('commissionSalesmanFilter').value);
+  if (!held.length) { content.innerHTML = '<div class="report-empty">No held commissions.</div>'; return; }
+  const today = isoToday();
+  const rows = held.map(h => {
+    const months = monthsHeld(h.inv, today);
+    const shares = h.inv.commScheme && h.hasCost
+      ? h.parts.map(e => `<div style="font-size:9px;color:#b07cd6">${_escHeld(e.part.person)} ${e.part.pct}%: ${fmtRM(e.total)}</div>`).join('') : '';
+    return `<tr class="inv-row">
+      <td>${heldInvLink(h.inv)}</td>
+      <td style="color:#aaa">${_escHeld(h.inv.customer || '—')}</td>
+      <td>${_escHeld(h.inv.salesman || '—')}</td>
+      <td class="r">${fmtDatePadded(h.inv.invoiceDate)}</td>
+      <td class="r">${fmtRM(totalPayable(h.inv))}</td>
+      <td class="c">${months === null ? '—' : months}</td>
+      <td class="r" style="color:#f39c12;font-weight:700">${heldAmountCell(h, h.total)}${shares}</td>
+    </tr>`;
+  }).join('');
+  content.innerHTML = `<div class="comm-held-scroll"><table class="comm-detail-table" id="allHeldTable">
+      <thead><tr><th>Invoice No.</th><th>Customer</th><th>Salesman</th><th class="r">Invoice Date</th>
+        <th class="r">Amount</th><th class="c">Months Held</th><th class="r">Would-be Commission</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tfoot><tr class="comm-total-row"><td colspan="6" style="text-align:right">${held.length} held invoice(s)</td>
+        <td class="r">${fmtRM(held.reduce((s, h) => s + h.total, 0))}</td></tr></tfoot>
+    </table></div>
+    <div class="comm-held-note">All months, oldest invoice first. Commission is worked out on payments received so far.</div>`;
 }
 
 // ---- Bulk commission-sharing tagging ----
@@ -6890,6 +7066,27 @@ async function saveCommAdj(el) {
   }
 }
 
+// What one invoice earns, per person and per payment.
+function invoiceCommission(inv) {
+  const total = (inv.amount || 0) + (inv.sst || 0);
+  const cost = totalCost(inv);
+  const hasCost = !!(inv.costItems && inv.costItems.length > 0) || inv.cost > 0;
+  const profit = hasCost ? Math.max(0, total - cost) : null;
+  // Who earns from this invoice, and at what percentage (amounts ignored)
+  const parts = splitCommission(inv, 1).map(part => {
+    const rows = (inv.payments || []).map(p => {
+      const days = daysBetween(effectiveDate(inv), p.date);
+      const rate = commissionRate(days);
+      const fraction = total > 0 ? p.amount / total : 0;
+      const full = hasCost ? profit * fraction * rate : null;
+      const share = hasCost ? Math.round(full * part.pct) / 100 : null;
+      return { date: p.date, days, rate, full, share };
+    });
+    return { part, rows, total: rows.reduce((s, r) => s + (r.share || 0), 0) };
+  });
+  return { total, cost, hasCost, profit, parts };
+}
+
 function renderCommissionPage() {
   const month = document.getElementById('commissionMonth').value;
   const content = document.getElementById('commissionContent');
@@ -6901,40 +7098,36 @@ function renderCommissionPage() {
 
   // Group by the person who earns, not by the invoice's agent — on a shared
   // invoice the facilitator and service head earn from it too.
-  const byPerson = {};   // person -> { person, invs: [ {inv, rows[], share, pct, roles} ] }
+  const byPerson = {};   // person -> { person, entries: [ {inv, rows[], part, …} ], total }
   const seen = {};
-  invs.forEach(inv => {
-    const total = (inv.amount || 0) + (inv.sst || 0);
-    const cost = totalCost(inv);
-    const hasCost = !!(inv.costItems && inv.costItems.length > 0) || inv.cost > 0;
-    const profit = hasCost ? Math.max(0, total - cost) : null;
-    const pays = inv.payments || [];
-
-    // Who earns from this invoice, and at what percentage
-    const parts = splitCommission(inv, 1);           // amounts ignored; we want person/pct
-    if (!parts.length) return;
-
-    parts.forEach(part => {
-      const key = part.person;
+  invs.filter(inv => !inv.commHold).forEach(inv => {
+    const { total, cost, hasCost, profit, parts } = invoiceCommission(inv);
+    parts.forEach(e => {
+      const key = e.part.person;
       if (!byPerson[key]) byPerson[key] = { person: key, entries: [], total: 0 };
-      const rows = pays.map(p => {
-        const days = daysBetween(effectiveDate(inv), p.date);
-        const rate = commissionRate(days);
-        const fraction = total > 0 ? p.amount / total : 0;
-        const full = hasCost ? profit * fraction * rate : null;
-        const share = hasCost ? Math.round(full * part.pct) / 100 : null;
-        return { date: p.date, days, rate, full, share };
-      });
-      const entryTotal = rows.reduce((s, r) => s + (r.share || 0), 0);
-      byPerson[key].total += entryTotal;
-      byPerson[key].entries.push({ inv, total, cost, hasCost, profit, rows, part });
+      byPerson[key].total += e.total;
+      byPerson[key].entries.push({ inv, total, cost, hasCost, profit, rows: e.rows, part: e.part });
       seen[inv.id] = true;
     });
   });
 
+  // Held invoices are listed on their own and never totalled. Someone whose only
+  // invoices are held keeps their section if they have a saved adjustment, so a
+  // hold does not make a deduction disappear from the total.
+  const held = heldCommissions(invs, smF);
+  held.forEach(h => h.parts.forEach(e => {
+    const key = e.part.person;
+    if (!byPerson[key] && commAdjNet(getCommAdj(month, key))) byPerson[key] = { person: key, entries: [], total: 0 };
+  }));
+
   let people = Object.keys(byPerson).sort();
   if (smF) people = people.filter(p => p === smF);
-  if (!people.length) { content.innerHTML='<div class="report-empty">No commission for this selection.</div>'; return; }
+  if (!people.length) {
+    content.innerHTML = held.length
+      ? '<div class="report-empty">No commission counted for this selection — every invoice is on hold.</div>' + heldSectionHtml(held)
+      : '<div class="report-empty">No commission for this selection.</div>';
+    return;
+  }
 
   let grandTotal = 0;
   let html = '';
@@ -6948,7 +7141,7 @@ function renderCommissionPage() {
       const adjNote = inv.adjustedDate ? `<div style="font-size:10px;margin-top:2px"><span class="adj-badge">ADJ</span><span style="color:#4fc3f7">${fmtDate(inv.adjustedDate)}</span></div>` : '';
       const schemeTag = inv.commScheme
         ? `<div style="font-size:9px;margin-top:2px;color:#b07cd6;font-weight:700">${commSchemeName(inv.commScheme)}</div>` : '';
-      const invNo = `<span style="color:#4fc3f7;font-weight:700;cursor:pointer;text-decoration:underline" onclick="goToInvoice('${inv.id}')" title="Go to invoice">${inv.invoiceNo||'—'}</span>${adjNote}${schemeTag}`;
+      const invNo = `<span style="color:#4fc3f7;font-weight:700;cursor:pointer;text-decoration:underline" onclick="goToInvoice('${inv.id}')" title="Go to invoice">${inv.invoiceNo||'—'}</span>${adjNote}${schemeTag}${commReleasedTag(inv)}`;
       const cust = `<span style="color:#aaa;max-width:130px;overflow:hidden;text-overflow:ellipsis;display:inline-block">${inv.customer||'—'}</span>`;
       const costCell = e.hasCost
         ? `<span style="color:#aaa">${e.cost > 0 ? fmtRM(e.cost) : '—'}</span>`
@@ -7029,7 +7222,7 @@ function renderCommissionPage() {
     <span style="color:#5dfc8d;font-weight:700;font-size:16px">Total Commission: <span id="commGrandTotal">${fmtRM(grandTotal)}</span></span>
   </div>`;
 
-  content.innerHTML = html;
+  content.innerHTML = html + heldSectionHtml(held);
 }
 // =====================================================================
 //  Stock inventory (admin / management)
@@ -8081,6 +8274,15 @@ function rejectCostReview() {
 function toggleNoCostFilter() {
   noCostFilter = !noCostFilter;
   document.getElementById('noCostBtn').classList.toggle('active', noCostFilter);
+  renderSummary(); renderList();
+}
+function setCommHeldFilter(on) {
+  commHeldFilter = on;
+  document.getElementById('commHeldBtn').classList.toggle('active', on);
+}
+function toggleCommHeldFilter() {
+  if (!canEditCost()) return;
+  setCommHeldFilter(!commHeldFilter);
   renderSummary(); renderList();
 }
 function toggleAdjPendingFilter() {
